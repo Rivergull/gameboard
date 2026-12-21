@@ -1,6 +1,6 @@
 import {
   columnChildren, descendants, intoColumn, moveToBoard, placeCard, placedCards, putCard, putConnector, removeCards, unionRect, withChildren,
-  createBoard, type CardInput, type Endpoint, type Rect, type Side,
+  createBoard, linkBetween, linkCards, type CardInput, type Endpoint, type Rect, type Side,
 } from '@gameboard/shared';
 import { board, get, live, mutate, set, setLive, toast, type DropTarget } from '../store.ts';
 import { rectOf, setView, toWorld, view, viewportEl } from './geometry.ts';
@@ -8,6 +8,8 @@ import { anchor } from './route.ts';
 import { alignmentGuides, snapEdge, snapMove } from './snap.ts';
 
 type Ptr = React.PointerEvent | PointerEvent;
+/** Held while clicking to add a card to the selection or take it out. */
+export const additive = (e: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }) => e.shiftKey || e.ctrlKey || e.metaKey;
 export const GRID = 20;
 const SNAP_PX = 6;
 
@@ -52,8 +54,8 @@ export function startPan(e: Ptr): void {
 
 export function startMarquee(e: Ptr): void {
   const a = toWorld(e.clientX, e.clientY);
-  const base = e.shiftKey ? get().sel : [];
-  if (!e.shiftKey) set({ sel: [], selConn: null });
+  const add = additive(e), base = add ? get().sel : [];
+  if (!add) set({ sel: [], selConn: null });
   track(e, {
     move: (ev) => {
       const b = toWorld(ev.clientX, ev.clientY);
@@ -103,9 +105,12 @@ export function startCardDrag(e: React.PointerEvent, id: string): void {
     }
     if (s.valueEdit.id !== id) formulaHooks.commit?.();
   }
-  if (s.connectMode) { startConnect(e, id); return; }
+  const add = additive(e);
+  // These clicks cancel the browser's own mousedown, which would otherwise have ended any text editing.
+  if (add || s.connectMode) (document.activeElement as HTMLElement | null)?.blur();
+  if (s.connectMode && !card.unsorted) { startConnect(e, id); return; }
   const wasSelected = s.sel.includes(id);
-  if (e.shiftKey) set({ sel: wasSelected ? s.sel.filter((x) => x !== id) : [...s.sel, id], selConn: null });
+  if (add) set({ sel: wasSelected ? s.sel.filter((x) => x !== id) : [...s.sel, id], selConn: null });
   else if (!wasSelected) set({ sel: [id], selConn: null });
 
   let ids = new Set<string>(), others: Rect[] = [], box: Rect = { x: 0, y: 0, w: 0, h: 0 }, types = new Set<string>(), fromTray = !!card.unsorted;
@@ -149,7 +154,7 @@ export function startCardDrag(e: React.PointerEvent, id: string): void {
       const landed = Object.fromEntries([...ids].map((x) => [x, rectOf(x)]));
       setLive({ drag: null, guides: [], drop: null, ghost: null });
       if (!moved) {
-        if (ev && !e.shiftKey && wasSelected && get().sel.length > 1) set({ sel: [id] });
+        if (ev && !add && wasSelected && get().sel.length > 1) set({ sel: [id] });
         return;
       }
       if (!ev) return;
@@ -196,7 +201,7 @@ export function deleteCards(ids: string[]): void {
   toast(`Deleted ${n > 1 ? `${n} cards` : 'card'}.`, true);
 }
 
-export type Handle = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
+export type Handle = 'ne' | 'nw' | 'se' | 'sw';
 const MIN_W: Record<string, number> = { image: 24, board: 90, value: 110, note: 80, checklist: 150, column: 160 };
 
 export function startResize(e: React.PointerEvent, id: string, handle: Handle): void {
@@ -211,34 +216,38 @@ export function startResize(e: React.PointerEvent, id: string, handle: Handle): 
   track(e, {
     move: (ev) => {
       const p = toWorld(ev.clientX, ev.clientY);
-      const dx = p.x - grab.x, dy = p.y - grab.y;
+      const dx = p.x - grab.x;
+      let dy = p.y - grab.y;
+      // Pulling a corner sideways changes only the width, so cards keep fitting their text.
+      const level = !image && Math.abs(dy) < 8 / view().z;
+      if (level) dy = 0;
       const tol = ev.altKey ? 0 : SNAP_PX / view().z, grid = get().settings.grid && !ev.altKey;
       const snap = (v: number, a: 'x' | 'y') => (grid ? Math.round(v / GRID) * GRID : tol ? snapEdge(v, others, a, tol) : v);
       const E = handle.includes('e'), W = handle.includes('w'), S = handle.includes('s'), N = handle.includes('n');
       let L = r0.x, R = r0.x + c.w, T = r0.y, B = r0.y + h0;
       if (E) R = Math.max(L + minW, snap(R + dx, 'x'));
       if (W) L = Math.min(R - minW, snap(L + dx, 'x'));
-      if (S) B = Math.max(T + 12, snap(B + dy, 'y'));
-      if (N) T = Math.min(B - 12, snap(T + dy, 'y'));
+      if (S && !level) B = Math.max(T + 12, snap(B + dy, 'y'));
+      if (N && !level) T = Math.min(B - 12, snap(T + dy, 'y'));
       if (image && !ev.shiftKey) {
         // The axis pulled furthest decides; the other follows so the sprite never distorts.
-        const byWidth = (E || W) && (!(N || S) || (R - L) / ratio >= B - T);
+        const byWidth = (R - L) / ratio >= B - T;
         if (byWidth) { const h = (R - L) / ratio; if (N) T = B - h; else B = T + h; }
         else { const w = Math.max(minW, (B - T) * ratio); if (W) L = R - w; else R = L + w; }
       }
       last = { x: L, y: T, w: R - L, h: B - T };
-      const guides = tol && !grid ? alignmentGuides(last, others, [...(E || W ? ['x' as const] : []), ...(N || S ? ['y' as const] : [])],
+      const guides = tol && !grid ? alignmentGuides(last, others, level ? ['x'] : ['x', 'y'],
         (r, a) => (a === 'x' ? [E ? r.x + r.w : r.x] : [S ? r.y + r.h : r.y])) : [];
       setLive({ rects: { [id]: last }, guides });
     },
     end: (ev, moved) => {
       setLive({ rects: {}, guides: [] });
       if (!ev || !moved || !last) return;
-      const r = last, here = get().boardId, vertical = /[ns]/.test(handle);
+      const r = last, here = get().boardId;
       mutate('Resized card', (d) => {
         const x = d.boards[here]!.cards[id]!;
         x.x = Math.round(r.x); x.y = Math.round(r.y); x.w = Math.round(r.w);
-        if (image || vertical) x.h = Math.round(r.h);
+        if (image || r.h !== h0) x.h = Math.round(r.h);
       });
     },
   });
@@ -248,7 +257,7 @@ const cardUnder = (x: number, y: number) => {
   for (const el of document.elementsFromPoint(x, y)) { const id = el.closest<HTMLElement>('#world [data-card-id]')?.dataset.cardId; if (id) return id; }
   return null;
 };
-/** Attach to a card; landing right on one of its anchor points pins that side. */
+/** Attach to a card; landing on the middle of an edge pins that side. */
 export function endpointAt(x: number, y: number): Endpoint {
   const p = toWorld(x, y), id = cardUnder(x, y);
   if (!id) return { x: Math.round(p.x), y: Math.round(p.y) };
@@ -257,24 +266,48 @@ export function endpointAt(x: number, y: number): Endpoint {
   return { cardId: id, ...(side ? { side } : {}) };
 }
 
-export function startConnect(e: React.PointerEvent, fromId: string): void {
-  e.stopPropagation();
-  e.preventDefault();
+/** Link mode: click one card and then another, or drag between them. The first card waits in `live().draft`. */
+function startConnect(e: React.PointerEvent, id: string): void {
+  const from = live().draft?.from;
+  if (from === id) return setLive({ draft: null });
+  if (from) return linkPair(from, id);
+  setLive({ draft: { from: id, to: toWorld(e.clientX, e.clientY), over: null } });
   track(e, {
-    move: (ev) => {
-      const over = cardUnder(ev.clientX, ev.clientY);
-      setLive({ draft: { from: fromId, to: toWorld(ev.clientX, ev.clientY), over: over === fromId ? null : over } });
-    },
+    move: () => {}, // moveDraft follows the pointer, pressed or not.
     end: (ev, moved) => {
-      setLive({ draft: null });
-      if (!ev || !moved) return;
-      const to = endpointAt(ev.clientX, ev.clientY), here = get().boardId;
-      if ('cardId' in to ? to.cardId === fromId : Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 40) return;
-      let id: string | undefined;
-      mutate('Linked cards', (d) => { id = putConnector(d, here, { from: { cardId: fromId }, to })?.id; });
-      set({ connectMode: false, ...(id ? { selConn: id, sel: [] } : {}) });
+      if (!ev) return setLive({ draft: null });
+      const over = moved ? cardUnder(ev.clientX, ev.clientY) : id;
+      if (over && over !== id) return linkPair(id, over);
+      if (over || Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 40) return;
+      // Dropped on bare canvas: leave a loose end there.
+      const p = toWorld(ev.clientX, ev.clientY), here = get().boardId;
+      let made: string | undefined;
+      mutate('Added line', (d) => { made = putConnector(d, here, { from: { cardId: id }, to: { x: Math.round(p.x), y: Math.round(p.y) } })?.id; });
+      set({ connectMode: false, sel: [], selConn: made ?? null });
     },
   });
+}
+export function moveDraft(e: PointerEvent): void {
+  const d = live().draft;
+  if (!d) return;
+  const over = cardUnder(e.clientX, e.clientY);
+  setLive({ draft: { ...d, to: toWorld(e.clientX, e.clientY), over: over === d.from ? null : over } });
+}
+function linkPair(from: string, to: string): void {
+  const here = get().boardId;
+  if (linkBetween(board(), from, to)) toast('Those cards are already linked.');
+  else mutate('Linked cards', (d) => { linkCards(d, here, [from, to]); });
+  set({ connectMode: false, sel: [], selConn: linkBetween(board(), from, to)?.id ?? null });
+}
+
+/** Selected cards that can be linked, first clicked to last clicked. */
+export const linkable = (): string[] => get().sel.filter((id) => { const c = board().cards[id]; return c && !c.unsorted; });
+/** Link every selected card into the one selected last, as one undo step. */
+export function linkSelection(): void {
+  const ids = linkable(), here = get().boardId, before = get().ws;
+  if (ids.length < 2) return;
+  mutate(`Linked ${ids.length} cards`, (d) => { linkCards(d, here, ids); });
+  if (get().ws === before) toast('Those cards are already linked.');
 }
 
 /** Drag one tip of an existing connector to another card or a free point. */

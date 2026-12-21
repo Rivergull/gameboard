@@ -174,9 +174,69 @@ await step('columns: drag in at a position, drag out, collapse', async () => {
   assert.equal(await card(p, kid).count(), 0);
   await p.getByRole('button', { name: 'Expand column' }).click();
 });
-await step('linking from an anchor dot, restyling and labelling', async () => {
-  await card(p, 'i_macro').hover();
-  await drag(p, await mid(card(p, 'i_macro').locator('[data-anchor=bottom]')), await mid(card(p, 'v_final')));
+const pairs = async () => Object.values((await saved(p)).home.connectors).filter((k) => !k.auto).map((k) => `${k.from.cardId}>${k.to.cardId}`);
+const picked = () => p.evaluate(() => [...document.querySelectorAll('#world .card.is-selected')].map((c) => c.dataset.cardId).sort());
+const CTRL = { modifiers: ['Control'] }, bar = () => p.getByTestId('selection-bar').getByRole('button', { name: 'Link', exact: true });
+await step('Ctrl, Cmd and Shift click toggle cards without selecting text or ticking to-dos', async () => {
+  await p.mouse.click(EMPTY.x, EMPTY.y);
+  await card(p, 'n_live').click(CTRL); await card(p, 'v_base').click({ modifiers: ['Meta'] }); await card(p, 'v_mult').click({ modifiers: ['Shift'] });
+  assert.deepEqual(await picked(), ['n_live', 'v_base', 'v_mult']);
+  await card(p, 'v_base').click(CTRL);
+  assert.deepEqual(await picked(), ['n_live', 'v_mult']);
+  await p.keyboard.down('Control'); await p.keyboard.down('Shift'); await p.keyboard.up('Shift');
+  const list = card(p, 'col_waves').locator('[data-type=checklist]'), box = list.locator('input').nth(1);
+  await box.click(); await p.keyboard.up('Control');
+  assert.equal(await box.isChecked(), false);
+  assert.ok((await picked()).includes(await list.getAttribute('data-card-id')));
+  await card(p, 'n_live').dblclick(CTRL);
+  assert.equal(await p.locator('#world textarea').count(), 0);
+  assert.equal(await p.evaluate(() => getSelection().toString()), '');
+  assert.equal(await p.evaluate(() => document.querySelector('[data-card-id=n_live]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, ctrlKey: true }))), false);
+  await p.mouse.click(EMPTY.x, EMPTY.y);
+});
+await step('no link dots; a selected card has just its four corner handles', async () => {
+  await card(p, 'v_final').click();
+  assert.equal(await p.locator('.anchor, [data-anchor]').count(), 0);
+  assert.equal(await p.locator('[data-handle]').count(), 4);
+  await shot(p, '6a-selected');
+  const n = (await saved(p)).home.cards.n_live, h = async () => mid(card(p, 'n_live').locator('[data-handle=se]'));
+  await card(p, 'n_live').click(); const a = await h(); await drag(p, a, { x: a.x + 50, y: a.y + 2 });
+  const c = (await saved(p)).home.cards.n_live;
+  assert.ok(c.w > n.w); assert.equal(c.h, n.h);
+  await p.keyboard.press('Control+z'); await p.mouse.click(EMPTY.x, EMPTY.y);
+});
+await step('Link joins every selected card into the last one as a single undo step', async () => {
+  const before = await pairs();
+  for (const id of ['v_mult', 'i_virus', 'v_base', 'n_live']) await card(p, id).click(CTRL);
+  await shot(p, '6b-link-button');
+  await bar().click();
+  const added = ['v_mult>n_live', 'i_virus>n_live', 'v_base>n_live'];
+  assert.deepEqual((await pairs()).filter((x) => !before.includes(x)).sort(), [...added].sort());
+  await shot(p, '6c-linked');
+  await bar().click(); assert.equal((await pairs()).length, before.length + 3);
+  await p.getByText('already linked').waitFor();
+  await p.keyboard.press('Control+z'); assert.deepEqual((await pairs()).sort(), [...before].sort());
+  await p.keyboard.press('Control+Shift+z'); assert.equal((await pairs()).length, before.length + 3);
+  await p.keyboard.press('Control+z');
+  // Two cards, last clicked receives: once with L, once with the Line tool.
+  for (const how of ['key', 'tool']) {
+    await p.mouse.click(EMPTY.x, EMPTY.y);
+    await card(p, 'i_virus').click(CTRL); await card(p, 'i_bact').click(CTRL);
+    if (how === 'key') await p.keyboard.press('l'); else await p.locator('[title^="Line"]').click();
+    assert.deepEqual((await pairs()).filter((x) => !before.includes(x)), ['i_virus>i_bact']);
+    await p.keyboard.press('Control+z');
+  }
+  await p.mouse.click(EMPTY.x, EMPTY.y);
+});
+await step('Line tool: click a card, then another; Esc backs out; restyle and label', async () => {
+  const before = await pairs();
+  await p.locator('[title^="Line"]').click(); await card(p, 'i_macro').click();
+  await p.getByText('Now click the card').waitFor();
+  await p.keyboard.press('Escape'); assert.equal(await p.locator('.conn-draft').count(), 0);
+  assert.equal(await p.locator('.connecting').count(), 0);
+  await p.keyboard.press('l'); await card(p, 'i_macro').click(); await card(p, 'v_final').hover(); await shot(p, '6d-pending');
+  await card(p, 'v_final').click();
+  assert.deepEqual((await pairs()).filter((x) => !before.includes(x)), ['i_macro>v_final']);
   await p.getByRole('button', { name: 'Elbow' }).click();
   await p.getByRole('button', { name: 'Label', exact: true }).click();
   await p.keyboard.type('boosts'); await p.keyboard.press('Enter');

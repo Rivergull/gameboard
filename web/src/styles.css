@@ -84,20 +84,9 @@
   .panning #viewport, .panning #viewport * { cursor: grabbing !important; }
   .connecting, .connecting * { cursor: crosshair !important; }
 
-  .handle { position: absolute; z-index: 3; --s: calc(9px * var(--iz)); }
-  .handle-n, .handle-s { left: 0; right: 0; height: var(--s); cursor: ns-resize; } .handle-e, .handle-w { top: 0; bottom: 0; width: var(--s); cursor: ew-resize; }
-  .handle-n { top: calc(var(--s) / -1.4); } .handle-s { bottom: calc(var(--s) / -1.4); } .handle-e { right: calc(var(--s) / -1.4); } .handle-w { left: calc(var(--s) / -1.4); }
-  .handle-nw, .handle-ne, .handle-sw, .handle-se { width: calc(10px * var(--iz)); height: calc(10px * var(--iz)); background: var(--surface); border: calc(1.5px * var(--iz)) solid var(--accent); border-radius: calc(2px * var(--iz)); z-index: 4; }
+  .handle { position: absolute; width: calc(10px * var(--iz)); height: calc(10px * var(--iz)); background: var(--surface); border: calc(1.5px * var(--iz)) solid var(--accent); border-radius: calc(2px * var(--iz)); z-index: 4; }
   .handle-nw { left: calc(-7px * var(--iz)); top: calc(-7px * var(--iz)); cursor: nwse-resize; } .handle-se { right: calc(-7px * var(--iz)); bottom: calc(-7px * var(--iz)); cursor: nwse-resize; }
   .handle-ne { right: calc(-7px * var(--iz)); top: calc(-7px * var(--iz)); cursor: nesw-resize; } .handle-sw { left: calc(-7px * var(--iz)); bottom: calc(-7px * var(--iz)); cursor: nesw-resize; }
-
-  .anchor { position: absolute; z-index: 5; width: calc(20px * var(--iz)); height: calc(20px * var(--iz)); display: grid; place-items: center; opacity: 0; transition: opacity .12s; cursor: crosshair; touch-action: none; }
-  .anchor i { width: calc(9px * var(--iz)); height: calc(9px * var(--iz)); border-radius: 50%; background: var(--surface); border: calc(1.5px * var(--iz)) solid var(--accent); }
-  .anchor:hover i { background: var(--accent); }
-  .card:hover > div > .anchor, .connecting .card > div > .anchor { opacity: 1; }
-  .dragging .anchor, .panning .anchor { opacity: 0 !important; }
-  .anchor-top { left: 50%; top: calc(-16px * var(--iz)); transform: translateX(-50%); } .anchor-bottom { left: 50%; bottom: calc(-16px * var(--iz)); transform: translateX(-50%); }
-  .anchor-left { top: 50%; left: calc(-16px * var(--iz)); transform: translateY(-50%); } .anchor-right { top: 50%; right: calc(-16px * var(--iz)); transform: translateY(-50%); }
 
   /* links */
   .conn { fill: none; stroke: var(--wire); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }

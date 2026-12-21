@@ -1,11 +1,11 @@
 import { useEffect, useRef } from 'react';
 import { placedCards } from '@gameboard/shared';
 import { addImages } from '../assets.ts';
-import { get, set, useLive, useStore } from '../store.ts';
+import { get, set, setLive, useLive, useStore } from '../store.ts';
 import { CardView } from './CardView.tsx';
 import { Connectors } from './Connectors.tsx';
 import { fitContent, setView, toWorld, view, zoomAt } from './geometry.ts';
-import { createAt, formulaHooks, GRID, startMarquee, startPan } from './interact.ts';
+import { additive, createAt, formulaHooks, GRID, moveDraft, startCardDrag, startMarquee, startPan } from './interact.ts';
 
 /** Mouse wheels move in fixed notches; trackpads send small, often two-axis deltas. One gesture keeps one mode. */
 let gesture = { at: 0, zoom: false };
@@ -18,6 +18,19 @@ function wheelZooms(e: WheelEvent): boolean {
   if (now - gesture.at > 180) gesture.zoom = !e.deltaX && (e.deltaMode !== 0 || (Math.abs(legacy) >= 120 && legacy % 120 === 0 && legacy !== -3 * e.deltaY));
   gesture.at = now;
   return gesture.zoom;
+}
+
+/** The card a click means as a whole: Shift/Ctrl/Cmd to select, or either end in link mode. Text being edited, links and resize handles keep their own clicks. */
+function wholeCard(e: React.MouseEvent): string | null {
+  const t = e.target as Element;
+  if (e.button !== 0 || !(get().connectMode || additive(e)) || t.closest('textarea,[data-handle]') || (t.closest('a') && !get().connectMode)) return null;
+  return t.closest<HTMLElement>('[data-card-id]')?.dataset.cardId ?? null;
+}
+/** Stops the click that follows this press from ticking a to-do or pressing a button on the card. */
+function swallowClick(): void {
+  const stop = (e: Event) => { e.preventDefault(); e.stopPropagation(); };
+  addEventListener('click', stop, { capture: true, once: true });
+  addEventListener('pointerup', () => setTimeout(() => removeEventListener('click', stop, true)), { capture: true, once: true });
 }
 
 export function Canvas() {
@@ -73,18 +86,30 @@ export function Canvas() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!connecting) return;
+    addEventListener('pointermove', moveDraft);
+    return () => { removeEventListener('pointermove', moveDraft); setLive({ draft: null }); };
+  }, [connecting]);
+
   if (!b) return null;
   const z = v?.z ?? 1, dot = GRID * z * (z < 0.5 ? 4 : 1);
   return (
     <div ref={ref} id="viewport" data-testid="canvas" className={`absolute inset-0 touch-none overflow-hidden bg-canvas ${connecting ? 'connecting' : ''}`}
       style={grid ? { backgroundImage: 'radial-gradient(var(--grid-dot) 1px, transparent 1px)', backgroundSize: `${dot}px ${dot}px`, backgroundPosition: `${(v?.x ?? 0) - dot / 2}px ${(v?.y ?? 0) - dot / 2}px` } : undefined}
       onPointerDownCapture={(e) => {
-        if (e.button === 1 || (e.button === 0 && document.body.classList.contains('space'))) { e.preventDefault(); e.stopPropagation(); startPan(e); }
+        if (e.button === 1 || (e.button === 0 && document.body.classList.contains('space'))) { e.preventDefault(); e.stopPropagation(); startPan(e); return; }
+        const id = wholeCard(e);
+        if (id) { e.stopPropagation(); swallowClick(); startCardDrag(e, id); }
       }}
+      onMouseDownCapture={(e) => { if (wholeCard(e)) e.preventDefault(); /* no text selection */ }}
+      onContextMenu={(e) => { if (e.ctrlKey || e.metaKey) e.preventDefault(); /* Ctrl+click on a Mac */ }}
+      onDoubleClickCapture={(e) => { if (get().connectMode || additive(e)) e.stopPropagation(); }}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         (document.activeElement as HTMLElement | null)?.blur();
         formulaHooks.commit?.();
+        if (get().connectMode) return setLive({ draft: null });
         startMarquee(e);
       }}
       onDoubleClick={(e) => { if (e.target === e.currentTarget || (e.target as Element).id === 'world') createAt('note', toWorld(e.clientX, e.clientY)); }}

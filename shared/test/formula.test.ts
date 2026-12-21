@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  applyOps, computeWorkspace, copyCards, diffWorkspace, editCard, emptyWorkspace, createBoard, evaluate, FormulaError, formatValue, importWorkspace,
+  applyOps, computeWorkspace, copyCards, diffWorkspace, editCard, emptyWorkspace, createBoard, evaluate, FormulaError, formatValue, importWorkspace, linkCards,
   moveToBoard, normalizeWorkspace, parse, parseRaw, pasteClip, putCard, putConnector, removeCards, renameBoard, seedWorkspace, slugify, stableStringify, transact,
   WorkspaceSchema, type ValueCard, type Workspace,
 } from '../src/index.ts';
@@ -118,6 +118,27 @@ describe('cross-board references', () => {
     transact(make(), (d) => { expect(moveToBoard(d, 'home', 'boss', ['tile'], 'unsorted')).toEqual(['tile']); });
   });
   it('gives #REF! once the board is deleted', () => expect(val(transact(make(), (d) => removeCards(d, 'home', ['tile'])), 'show')).toBe('#REF!'));
+});
+
+describe('linking a selection', () => {
+  const pairs = (ws: Workspace) => Object.values(ws.boards.home!.connectors).map((k) => [k.from, k.to].map((e) => ('cardId' in e ? e.cardId : '')).join('>'));
+  it('links every card into the last, in order, and feeds INPUTS', () => {
+    const ws = transact(sheet({ a: '1', b: '2', c: '=SUM(INPUTS)' }), (d) => { linkCards(d, 'home', ['b', 'a', 'c']); });
+    expect(pairs(ws)).toEqual(['b>c', 'a>c']);
+    expect(val(ws, 'c')).toBe(3);
+  });
+  it('skips pairs already linked and leaves their style alone', () => {
+    const one = transact(sheet({ a: '1', b: '2', c: '3' }), (d) => { linkCards(d, 'home', ['a', 'c'])[0]!.style = 'elbow'; });
+    const two = transact(one, (d) => { expect(linkCards(d, 'home', ['a', 'b', 'c'])).toHaveLength(1); });
+    expect(pairs(two)).toEqual(['a>c', 'b>c']);
+    expect(Object.values(two.boards.home!.connectors)[0]!.style).toBe('elbow');
+    expect(diffWorkspace(two, transact(two, (d) => { linkCards(d, 'home', ['a', 'b', 'c']); }))).toEqual([]);
+  });
+  it('treats a plain line as linked both ways, but not arrows between Value Boxes', () => {
+    const ws = transact(sheet({ a: '1', b: '2' }), (d) => { for (const id of ['n', 'm']) putCard(d, 'home', { type: 'note', id, text: id }); });
+    const out = transact(ws, (d) => { for (const p of [['n', 'm'], ['m', 'n'], ['a', 'b'], ['b', 'a']]) linkCards(d, 'home', p); });
+    expect(pairs(out)).toEqual(['n>m', 'a>b', 'b>a']);
+  });
 });
 
 describe('workspace operations', () => {

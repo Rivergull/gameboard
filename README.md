@@ -102,6 +102,11 @@ Double-click a box, or select it and start typing.
 - `{{final_damage}}` in a note shows the live number.
 - Dotted arrows are added automatically when a formula uses a box. They do not count in `INPUTS`; arrows you draw do.
 
+## Link cards
+
+- **Several at once:** Ctrl+click (Cmd on a Mac) or Shift+click the cards, then press **Link** or `L`. Every card links into the one you clicked last, so click the formula box or hub last.
+- **One at a time:** with nothing selected, press **Line** or `L`, click the first card, then the second.
+
 ## Back up and restore
 
 Online, your boards live in this browser only, so save backups.

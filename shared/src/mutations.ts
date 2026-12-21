@@ -271,6 +271,25 @@ export function putConnector(ws: Workspace, boardId: string, input: Partial<Conn
   return k;
 }
 
+/** Link every card into the last one, in the order given. Pairs that are already linked are left alone. Returns the new links. */
+export function linkCards(ws: Workspace, boardId: string, ids: string[]): Connector[] {
+  const b = ws.boards[boardId]!, last = ids[ids.length - 1]!, made: Connector[] = [];
+  for (const id of new Set(ids.slice(0, -1))) if (!linkBetween(b, id, last)) {
+    const k = putConnector(ws, boardId, { from: { cardId: id }, to: { cardId: last } });
+    if (k) made.push(k);
+  }
+  return made;
+}
+/** The drawn link from one card to another. A plain line has no direction, so it counts both ways, except between Value Boxes. */
+export function linkBetween(b: Board, from: string, to: string): Connector | undefined {
+  const data = b.cards[from]?.type === 'value' && b.cards[to]?.type === 'value';
+  return Object.values(b.connectors).find((k) => {
+    if (k.auto) return false;
+    const f = cardOf(k.from), t = cardOf(k.to);
+    return (f === from && t === to) || (!data && !k.arrowStart && !k.arrowEnd && f === to && t === from);
+  });
+}
+
 const boardFields = ({ title, color, icon }: Board) => ({ title, color, icon });
 
 export interface Clip { srcSlug: string; cards: Card[]; connectors: Connector[]; boards: Board[] }

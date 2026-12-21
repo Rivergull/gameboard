@@ -1,14 +1,13 @@
 import { memo, useEffect, useRef } from 'react';
-import { lineage, parseCached, type Card, type Side } from '@gameboard/shared';
+import { lineage, parseCached, type Card } from '@gameboard/shared';
 import { BoardBody, ChecklistBody, ColumnBody, ImageBody, openBoardCard, ValueBody } from '../cards/bodies.tsx';
 import { Note } from '../cards/Note.tsx';
 import { get, live, set, setLive, useLive, useStore } from '../store.ts';
 import { findValue, hideTip, showValueTip } from '../values.ts';
 import { measure, sizes } from './geometry.ts';
-import { startCardDrag, startConnect, startResize, type Handle } from './interact.ts';
+import { startCardDrag, startResize, type Handle } from './interact.ts';
 
-const HANDLES: Handle[] = ['n', 's', 'e', 'w', 'nw', 'ne', 'sw', 'se'];
-const SIDES: Side[] = ['top', 'right', 'bottom', 'left'];
+const HANDLES: Handle[] = ['nw', 'ne', 'sw', 'se'];
 
 export function openCard(card: Card): void {
   if (card.type === 'board') return openBoardCard(card);
@@ -28,7 +27,7 @@ export const CardView = memo(function CardView({ card, child = false, tray = fal
   const drag = useLive((s) => (s.drag?.ids.has(id) ? s.drag : null));
   const rect = useLive((s) => s.rects[id]);
   const holdsDrag = useLive((s) => card.type === 'column' && !!s.drag && !s.drag.ids.has(id) && [...s.drag.ids].some((x) => get().ws.boards[get().boardId]?.cards[x]?.columnId === id));
-  const linkTarget = useLive((s) => s.draft?.over === id);
+  const linkTarget = useLive((s) => !!s.draft && (s.draft.over === id || s.draft.from === id));
   const relation = useRelation(card);
 
   useEffect(() => {
@@ -71,10 +70,9 @@ export const CardView = memo(function CardView({ card, child = false, tray = fal
         : card.type === 'checklist' ? <ChecklistBody card={card} editing={editing} />
         : <ValueBody card={card} />}
       {pulse && <div key={pulse} className="ai-pulse" data-noexport><span>AI updated</span></div>}
-      {!tray && !editing && (
+      {!tray && !editing && alone && !child && (
         <div data-noexport className="contents">
-          {alone && !child && HANDLES.map((h) => <div key={h} className={`handle handle-${h}`} data-handle={h} onPointerDown={(e) => startResize(e, id, h)} />)}
-          {SIDES.map((s) => <div key={s} className={`anchor anchor-${s}`} data-anchor={s} title="Drag to link" onPointerDown={(e) => startConnect(e, id)}><i /></div>)}
+          {HANDLES.map((h) => <div key={h} className={`handle handle-${h}`} data-handle={h} onPointerDown={(e) => startResize(e, id, h)} />)}
         </div>
       )}
     </div>

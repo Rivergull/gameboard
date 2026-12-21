@@ -1,15 +1,15 @@
 import {
   AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceAround, AlignStartHorizontal, AlignStartVertical,
-  AlignVerticalSpaceAround, ArrowLeft, ArrowRight, Bold, Columns3, Copy, CornerDownRight, FolderOpen, Frame, Heading, Italic, List, Minus, MoveHorizontal, PencilLine, Spline,
+  AlignVerticalSpaceAround, ArrowLeft, ArrowRight, Bold, Columns3, Copy, CornerDownRight, FolderOpen, Frame, Heading, Italic, Link2, List, Minus, MoveHorizontal, PencilLine, Spline,
   Slash, Trash2, Type, Variable, type LucideIcon,
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import {
-  alignRects, BOARD_ICONS, COLORS, distributeRects, groupIntoColumn, unionRect, type Align, type Color, type Connector, type Placed, type Positions,
+  alignRects, BOARD_ICONS, COLORS, distributeRects, groupIntoColumn, unionRect, type Align, type Card, type Color, type Connector, type Placed, type Positions,
 } from '@gameboard/shared';
 import { openCard } from '../canvas/CardView.tsx';
 import { rectOf, routeOf, viewportEl } from '../canvas/geometry.ts';
-import { deleteCards } from '../canvas/interact.ts';
+import { deleteCards, linkable, linkSelection } from '../canvas/interact.ts';
 import { duplicate } from '../clipboard.ts';
 import { noteEditor, type Format } from '../cards/Note.tsx';
 import { patch } from '../cards/shared.tsx';
@@ -70,10 +70,18 @@ export function SelectionBar() {
   );
 }
 
+/** The card selected last receives the links, so the button's tooltip names it. */
+function nameOf(c: Card): string {
+  const s = c.type === 'value' ? c.label || c.key : c.type === 'board' ? get().ws.boards[c.boardId]?.title : c.type === 'image' ? c.caption : c.type === 'note' ? c.text.split('\n')[0]!.replace(/^#+\s*/, '') : c.title;
+  return s ? `“${s.length > 40 ? `${s.slice(0, 39)}…` : s}”` : `the last selected ${c.type}`;
+}
+
 function MultiTools({ rects, ids }: { rects: Placed[]; ids: string[] }) {
   const align = (how: Align, label: string, icon: LucideIcon) => <Btn icon={icon} label={label} onClick={() => applyPositions(label, alignRects(rects, how))} />;
+  const links = linkable(), last = links.length > 1 ? board().cards[links[links.length - 1]!] : undefined;
   return (
     <>
+      {last && <><button className="icon-btn !w-auto gap-1.5 px-2 text-[13px] font-medium" title={`${links.length > 2 ? `Link the other ${links.length - 1} cards` : 'Link'} to ${nameOf(last)} (L)`} onPointerDown={(e) => e.preventDefault()} onClick={linkSelection}><Link2 size={16} />Link</button><Sep /></>}
       {align('left', 'Align left', AlignStartVertical)}{align('center', 'Align centre', AlignCenterVertical)}{align('right', 'Align right', AlignEndVertical)}
       {align('top', 'Align top', AlignStartHorizontal)}{align('middle', 'Align middle', AlignCenterHorizontal)}{align('bottom', 'Align bottom', AlignEndHorizontal)}
       <Sep />

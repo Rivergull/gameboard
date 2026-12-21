@@ -9,7 +9,7 @@ import { exportJson, exportPng, restoreBackup, saveBackup } from '../backup.ts';
 import { connectBridge, disconnectBridge, pull, push, revertRemote } from '../bridge.ts';
 import { CardView } from '../canvas/CardView.tsx';
 import { fitContent, toWorld, zoomAt } from '../canvas/geometry.ts';
-import { createAt, deleteCards, dropAt, freeSpot, TOOL_LABEL, type Tool } from '../canvas/interact.ts';
+import { createAt, deleteCards, dropAt, formulaHooks, freeSpot, linkable, linkSelection, TOOL_LABEL, type Tool } from '../canvas/interact.ts';
 import { EditableText } from '../cards/shared.tsx';
 import { get, mutate, openBoard, redo, revertLocal, set, setLive, setSettings, toast, undo, useLive, useStore, type Settings } from '../store.ts';
 import { deleteConnector } from './SelectionBar.tsx';
@@ -111,7 +111,11 @@ const TOOLS: [Tool, LucideIcon, string][] = [
 const SIZE: Partial<Record<Tool, [number, number]>> = { value: [180, 100], board: [140, 124], column: [280, 120], checklist: [250, 110] };
 
 export function activateTool(tool: Tool): void {
-  if (tool === 'line') return set({ connectMode: !get().connectMode, sel: [], selConn: null });
+  if (tool === 'line' && linkable().length > 1) return linkSelection();
+  if (tool === 'line') {
+    formulaHooks.commit?.();
+    return set({ connectMode: !get().connectMode, sel: [], selConn: null });
+  }
   const [w, h] = SIZE[tool] ?? [240, 60];
   if (tool === 'image') return pickImages(() => freeSpot(220, 220));
   createAt(tool, freeSpot(w, h));
@@ -146,7 +150,7 @@ export function Toolbar() {
   return (
     <div className="panel absolute left-3 top-1/2 z-30 flex w-[60px] -translate-y-1/2 flex-col items-center py-1.5" role="toolbar" aria-label="Add to board" data-chrome>
       {TOOLS.map(([t, I, k]) => (
-        <button key={t} className={`tool ${t === 'line' && connecting ? 'is-active' : ''}`} title={`${TOOL_LABEL[t]} (${k}). Click, or drag onto the board`} onPointerDown={(e) => down(e, t)}
+        <button key={t} className={`tool ${t === 'line' && connecting ? 'is-active' : ''}`} title={t === 'line' ? 'Line (L). Links the selected cards, or click one card and then another' : `${TOOL_LABEL[t]} (${k}). Click, or drag onto the board`} onPointerDown={(e) => down(e, t)}
           onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activateTool(t); } }}><I size={19} strokeWidth={1.75} /><span>{t === 'value' ? 'Value' : t === 'checklist' ? 'To-do' : TOOL_LABEL[t]}</span></button>
       ))}
       <span className="my-1 h-px w-8 bg-line" />
@@ -230,7 +234,7 @@ export function HistoryDrawer() {
 
 const KEYS: [string, string][] = [
   ['Double-click', 'New note, open board, or edit card'], ['Space + drag', 'Pan (also middle mouse, or two fingers)'], ['Scroll wheel', 'Zoom at the cursor'], ['Z', 'Fit content'], ['Ctrl 0', 'Zoom to 100%'],
-  ['N V I B C T', 'Note, Value, Image, Board, Column, To-do'], ['L', 'Link mode: drag from card to card'], ['Shift click', 'Add to selection'], ['Alt while dragging', 'Skip snapping'], ['G', 'Snap to grid'],
+  ['N V I B C T', 'Note, Value, Image, Board, Column, To-do'], ['L', 'Link the selected cards into the last one, or pick two cards to link'], ['Ctrl or Shift click', 'Add to or remove from selection'], ['Alt while dragging', 'Skip snapping'], ['G', 'Snap to grid'],
   ['Arrows', 'Nudge 1 px, with Shift 10 px'], ['Enter', 'Edit the selected card'], ['Ctrl D', 'Duplicate'], ['Ctrl C, Ctrl V', 'Copy and paste cards, images or text'], ['Ctrl Z, Ctrl Shift Z', 'Undo and redo'], ['Delete', 'Delete selection'],
 ];
 function Dialog({ title, children, onClose, wide }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean }) {
@@ -289,14 +293,14 @@ export function Modals() {
 }
 
 export function Overlays() {
-  const t = useStore((s) => s.toast), tip = useLive((s) => s.tip), ghost = useLive((s) => s.ghost), connecting = useStore((s) => s.connectMode), editing = useStore((s) => !!s.valueEdit);
+  const t = useStore((s) => s.toast), tip = useLive((s) => s.tip), ghost = useLive((s) => s.ghost), connecting = useStore((s) => s.connectMode), linking = useLive((s) => !!s.draft), editing = useStore((s) => !!s.valueEdit);
   useEffect(() => { if (!t) return; const x = setTimeout(() => set({ toast: null }), t.undo ? 7000 : 4500); return () => clearTimeout(x); }, [t]);
   return (
     <>
       <div aria-live="polite" className="pointer-events-none absolute bottom-16 left-1/2 z-50 -translate-x-1/2">
         {t && <div className="pointer-events-auto flex max-w-[480px] items-center gap-3 rounded-lg bg-[#262b3a] px-4 py-2.5 text-[13.5px] text-white shadow-pop" data-chrome>{t.text}{t.undo && <button className="font-semibold underline underline-offset-2" onClick={() => { undo(); set({ toast: null }); }}>Undo</button>}</div>}
       </div>
-      {connecting && <div className="absolute left-1/2 top-16 z-20 -translate-x-1/2 rounded-full bg-[#262b3a] px-4 py-1.5 text-[13px] text-white" data-chrome>Drag from one card to another to link them. Esc to stop.</div>}
+      {connecting && <div className="absolute left-1/2 top-16 z-20 -translate-x-1/2 rounded-full bg-[#262b3a] px-4 py-1.5 text-[13px] text-white" data-chrome>{linking ? 'Now click the card to link it to.' : 'Click the card to link from.'} Esc to stop.</div>}
       {tip && !editing && <div role="tooltip" className="pointer-events-none fixed z-50 max-w-sm -translate-x-1/2 rounded-md bg-[#262b3a] px-3 py-2 text-[12.5px] leading-5 text-white shadow-pop" style={{ left: tip.x, top: tip.y }}><div className={`break-words font-mono ${tip.error ? 'text-[#ffb4a8]' : ''}`}>{tip.title}</div>{tip.body && <div className="text-white/80">{tip.body}</div>}</div>}
       {ghost && <div className="pointer-events-none fixed z-50 rounded-md border border-accent bg-surface px-4 py-2.5 text-[13px] shadow-pop" style={{ left: ghost.x + 8, top: ghost.y + 8 }}>{ghost.label}</div>}
     </>
