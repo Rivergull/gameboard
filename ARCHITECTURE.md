@@ -69,4 +69,4 @@ The bridge can change files, so it binds to 127.0.0.1, checks Host and Origin on
 
 ## Licences
 
-Direct dependencies are MIT, Apache-2.0 or ISC (jszip is used under its MIT option). Through them come `lightningcss` (MPL-2.0, build time only, required by Vite and Tailwind), `qs` (BSD-3-Clause, via Express) and `pako` (MIT and Zlib, via jszip).
+Direct dependencies are MIT, Apache-2.0 or ISC (jszip is used under its MIT option). Through them come `lightningcss` (MPL-2.0, build time only, required by Vite and Tailwind), `qs` (BSD-3-Clause, via Express), `pako` (MIT and Zlib, via jszip), and three small build-time packages: `source-map-js` (BSD-3-Clause), `graceful-fs` (BlueOak-1.0.0) and `tslib` (0BSD).
