@@ -1,0 +1,29 @@
+{
+  "name": "gameboard",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "Infinite visual canvas for game design planning with live Excel-style value boxes and AI agent collaboration.",
+  "workspaces": [
+    "shared",
+    "web",
+    "bridge"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "npm run dev -w web",
+    "bridge": "node scripts/ensure-build.mjs && node bridge/dist/index.mjs",
+    "build": "npm run build -w web && npm run build -w bridge",
+    "typecheck": "tsc -p shared && tsc -p web && tsc -p bridge",
+    "test": "vitest run",
+    "test:e2e": "node web/e2e/ui.mjs",
+    "check": "npm run typecheck && npm test && npm run build"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

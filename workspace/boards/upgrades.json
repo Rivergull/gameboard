@@ -1,0 +1,179 @@
+{
+  "id": "upgrades",
+  "title": "Upgrades",
+  "slug": "upgrades",
+  "parentBoardId": "home",
+  "color": "lime",
+  "icon": "network",
+  "cards": {
+    "n_lp": {
+      "id": "n_lp",
+      "x": 0,
+      "y": 0,
+      "w": 260,
+      "h": 0,
+      "z": 1,
+      "type": "note",
+      "text": "## Antigen learning\nLP = Learning Points\n\n---\nEach tier adds to the learning rate, up to +20% in total."
+    },
+    "v_rate": {
+      "id": "v_rate",
+      "x": 340,
+      "y": 0,
+      "w": 180,
+      "h": 0,
+      "z": 2,
+      "type": "value",
+      "label": "Learning Rate",
+      "key": "learning_rate",
+      "expr": "10",
+      "format": {
+        "suffix": "LP/s"
+      }
+    },
+    "v_bonus": {
+      "id": "v_bonus",
+      "x": 340,
+      "y": 140,
+      "w": 180,
+      "h": 0,
+      "z": 3,
+      "type": "value",
+      "label": "Rate Bonus",
+      "key": "rate_bonus",
+      "expr": "20%",
+      "format": {
+        "prefix": "+",
+        "percent": true
+      }
+    },
+    "v_total": {
+      "id": "v_total",
+      "x": 620,
+      "y": 70,
+      "w": 200,
+      "h": 0,
+      "z": 4,
+      "type": "value",
+      "label": "Upgraded Rate",
+      "key": "upgraded_rate",
+      "expr": "=learning_rate * (1 + rate_bonus)",
+      "format": {
+        "suffix": "LP/s"
+      }
+    },
+    "v_need": {
+      "id": "v_need",
+      "x": 620,
+      "y": 230,
+      "w": 200,
+      "h": 0,
+      "z": 5,
+      "type": "value",
+      "label": "Learning Needed",
+      "key": "learning_needed",
+      "expr": "200",
+      "format": {
+        "suffix": "LP"
+      }
+    },
+    "v_time": {
+      "id": "v_time",
+      "x": 920,
+      "y": 150,
+      "w": 200,
+      "h": 0,
+      "z": 6,
+      "type": "value",
+      "label": "Seconds to Learn",
+      "key": "seconds_to_learn",
+      "expr": "=ROUND(learning_needed / upgraded_rate, 1)",
+      "format": {
+        "suffix": "sec"
+      }
+    },
+    "cl_tiers": {
+      "id": "cl_tiers",
+      "x": 0,
+      "y": 260,
+      "w": 260,
+      "h": 0,
+      "z": 7,
+      "type": "checklist",
+      "title": "Upgrade tiers",
+      "items": [
+        {
+          "id": "a",
+          "text": "+1% learning rate",
+          "done": true
+        },
+        {
+          "id": "b",
+          "text": "+3% learning rate",
+          "done": true
+        },
+        {
+          "id": "c",
+          "text": "+5% learning rate",
+          "done": false
+        },
+        {
+          "id": "d",
+          "text": "+10% learning rate",
+          "done": false
+        },
+        {
+          "id": "e",
+          "text": "+20% learning rate",
+          "done": false
+        }
+      ]
+    }
+  },
+  "connectors": {
+    "k_6352xnsao08y": {
+      "id": "k_6352xnsao08y",
+      "from": {
+        "cardId": "v_rate"
+      },
+      "to": {
+        "cardId": "v_total"
+      },
+      "style": "curve",
+      "arrowEnd": true
+    },
+    "k_u9hnlczvo08y": {
+      "id": "k_u9hnlczvo08y",
+      "from": {
+        "cardId": "v_bonus"
+      },
+      "to": {
+        "cardId": "v_total"
+      },
+      "style": "curve",
+      "arrowEnd": true
+    },
+    "k_iicthdb9o08z": {
+      "id": "k_iicthdb9o08z",
+      "from": {
+        "cardId": "v_total"
+      },
+      "to": {
+        "cardId": "v_time"
+      },
+      "style": "curve",
+      "arrowEnd": true
+    },
+    "k_vn7nh8bho08z": {
+      "id": "k_vn7nh8bho08z",
+      "from": {
+        "cardId": "v_need"
+      },
+      "to": {
+        "cardId": "v_time"
+      },
+      "style": "curve",
+      "arrowEnd": true
+    }
+  }
+}

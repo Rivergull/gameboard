@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "id": "w_1yvcy9h6o08w",
+  "name": "Game Design",
+  "rootBoardId": "home",
+  "assets": {
+    "seed_tcell": {
+      "id": "seed_tcell",
+      "ext": "png",
+      "name": "tcell.png",
+      "w": 512,
+      "h": 512
+    },
+    "seed_macrophage": {
+      "id": "seed_macrophage",
+      "ext": "png",
+      "name": "macrophage.png",
+      "w": 512,
+      "h": 512
+    },
+    "seed_virus": {
+      "id": "seed_virus",
+      "ext": "png",
+      "name": "virus.png",
+      "w": 512,
+      "h": 512
+    },
+    "seed_bacterium": {
+      "id": "seed_bacterium",
+      "ext": "png",
+      "name": "bacterium.png",
+      "w": 512,
+      "h": 512
+    }
+  },
+  "boards": [
+    {
+      "id": "home",
+      "title": "Game Design",
+      "parentBoardId": null
+    },
+    {
+      "id": "upgrades",
+      "title": "Upgrades",
+      "parentBoardId": "home"
+    }
+  ]
+}

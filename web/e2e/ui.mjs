@@ -1,0 +1,320 @@
+// End-to-end check of the built app in a real browser. Run after `npm run build`: npm run test:e2e
+// Serves web/dist under /demo-repo/, the way GitHub Pages does, and starts a bridge on a throwaway workspace.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { extname, join, normalize } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const { chromium } = createRequire(join(root, 'bridge/package.json'))('playwright');
+const shots = process.env.SHOTS;
+const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml' };
+const pages = createServer((q, r) => {
+  const p = normalize(decodeURIComponent(new URL(q.url, 'http://x').pathname));
+  const f = join(root, 'web/dist', p.replace(/^\/demo-repo\/?/, '') || 'index.html');
+  if (!p.startsWith('/demo-repo') || !existsSync(f) || !statSync(f).isFile()) { r.writeHead(404).end(); return; }
+  r.writeHead(200, { 'content-type': mime[extname(f)] ?? 'application/octet-stream' }).end(readFileSync(f));
+});
+await new Promise((ok) => pages.listen(0, '127.0.0.1', ok));
+const site = `http://127.0.0.1:${pages.address().port}/demo-repo/`;
+const port = 41000 + Math.floor(Math.random() * 9000), dir = mkdtempSync(join(tmpdir(), 'gb-e2e-')), bridgeUrl = `http://127.0.0.1:${port}`;
+const env = { ...process.env, GAMEBOARD_PORT: String(port), GAMEBOARD_WORKSPACE: dir };
+
+const browser = await chromium.launch();
+let failures = 0, bridge;
+const errors = [];
+async function open(name, settings = {}) {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true, permissions: ['clipboard-read', 'clipboard-write'] });
+  await ctx.addInitScript((s) => { delete window.showSaveFilePicker; if (!localStorage.getItem('gameboard.settings')) localStorage.setItem('gameboard.settings', JSON.stringify(s)); }, { bridgeAuto: false, bridgeUrl, ...settings });
+  ctx.setDefaultTimeout(6000);
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => errors.push(`${name}: ${e.message}`));
+  page.on('console', (m) => { if (m.type() === 'error' && !/ERR_CONNECTION_REFUSED/.test(m.text())) errors.push(`${name}: ${m.text()}`); });
+  await page.goto(site);
+  await page.waitForSelector('[data-card-id="v_final"]');
+  await page.waitForTimeout(200);
+  return page;
+}
+const step = async (name, fn) => {
+  try { await fn(); console.log(`  ok    ${name}`); } catch (e) { failures++; console.log(`  FAIL  ${name}\n        ${String(e.message).split('\n').slice(0, 14).join('\n        ')}`); }
+};
+const card = (p, id) => p.locator(`#world [data-card-id="${id}"]`);
+const value = (p, id) => card(p, id).getByTestId('value').innerText();
+const mid = async (l) => { const b = await l.boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2, ...{ b } }; };
+const drag = async (p, from, to, keys = []) => {
+  await p.mouse.move(from.x, from.y); await p.mouse.down();
+  for (const k of keys) await p.keyboard.down(k);
+  await p.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 4 }); await p.mouse.move(to.x, to.y, { steps: 4 });
+  await p.mouse.up();
+  for (const k of keys) await p.keyboard.up(k);
+  await p.waitForTimeout(40);
+};
+const shot = async (p, n) => { if (shots) await p.screenshot({ path: join(shots, `${n}.png`) }); };
+const idb = (p) => p.evaluate(() => new Promise((ok) => { const r = indexedDB.open('gameboard'); r.onsuccess = () => { const q = r.result.transaction('boards').objectStore('boards').getAll(); q.onsuccess = () => { ok(Object.fromEntries(q.result.map((b) => [b.id, b]))); r.result.close(); }; }; }));
+const saved = async (p) => { await p.waitForTimeout(350); return idb(p); };
+/** Bare canvas well away from every card. */
+const EMPTY = { x: 1180, y: 760 };
+const setFormula = async (p, id, expr) => { await card(p, id).dblclick(); await p.locator('#expr').fill(expr); await p.keyboard.press('Enter'); await p.waitForTimeout(40); };
+
+let p = await open('standalone');
+console.log('Canvas and cards');
+await step('seed renders with a computed chain and live note', async () => {
+  assert.equal(await value(p, 'v_final'), '65 DMG');
+  assert.match(await card(p, 'n_live').innerText(), /65 DMG[\s\S]*16\.7 sec/);
+  assert.equal(await p.evaluate(() => [...document.querySelectorAll('#world img')].every((i) => i.naturalWidth === 512)), true);
+  await shot(p, '1-home');
+});
+await step('editing an upstream value recalculates downstream and undo restores it', async () => {
+  await setFormula(p, 'v_base', '100');
+  assert.equal(await value(p, 'v_final'), '130 DMG');
+  await p.keyboard.press('Control+z');
+  assert.equal(await value(p, 'v_final'), '65 DMG');
+  await p.keyboard.press('Control+Shift+z');
+  assert.equal(await value(p, 'v_final'), '130 DMG');
+  await p.keyboard.press('Control+z');
+});
+await step('selecting a box highlights inputs blue and dependents emerald', async () => {
+  await card(p, 'v_final').click();
+  assert.match(await card(p, 'v_base').getAttribute('class'), /is-up/);
+  await p.mouse.click(EMPTY.x, EMPTY.y);
+  await card(p, 'v_base').hover();
+  assert.match(await card(p, 'v_final').getAttribute('class'), /is-down/);
+  await p.mouse.click(EMPTY.x, EMPTY.y);
+});
+let created;
+await step('toolbar adds a Value Box; clicking boxes on the canvas builds the formula', async () => {
+  await p.locator('[title^="Value Box"]').click();
+  await p.locator('#expr').pressSequentially('=');
+  created = await p.evaluate(() => document.querySelector('.card.is-selected').dataset.cardId);
+  await card(p, 'v_base').click(); await card(p, 'v_mult').click();
+  assert.equal(await p.locator('#expr').inputValue(), '=base_damage + damage_mult');
+  await p.waitForTimeout(60); await shot(p, '2-formula');
+  await p.keyboard.press('Enter');
+  assert.equal(await value(p, created), '51.3');
+  const b = (await saved(p)).home;
+  assert.equal(Object.values(b.connectors).filter((k) => k.auto && k.to.cardId === created).length, 2);
+});
+await step('autocomplete offers boxes from other boards', async () => {
+  await card(p, created).dblclick();
+  await p.locator('#expr').fill('=upgraded'); await p.keyboard.press('Tab');
+  assert.equal(await p.locator('#expr').inputValue(), '=upgrades.upgraded_rate');
+  await p.keyboard.press('Enter');
+  assert.equal(await value(p, created), '12');
+});
+await step('cycles, missing references and syntax errors show their codes', async () => {
+  await setFormula(p, created, '=final_damage'); await setFormula(p, 'v_base', '=value');
+  assert.equal(await value(p, 'v_final'), '#CYCLE!');
+  await setFormula(p, 'v_base', '=nothing'); assert.equal(await value(p, 'v_final'), '#REF!');
+  await setFormula(p, 'v_base', '=1+'); assert.equal(await value(p, 'v_base'), '#ERR');
+  await setFormula(p, 'v_base', '50'); assert.equal(await value(p, 'v_final'), '65 DMG');
+  await card(p, created).click(); await p.keyboard.press('Delete');
+  assert.equal(await card(p, created).count(), 0);
+});
+await step('connected input pills and one-click starters', async () => {
+  await card(p, 'v_final').dblclick();
+  assert.equal(await p.locator('[data-testid=value-editor] .pill-up').count(), 2);
+  await p.getByRole('button', { name: 'Base × (1 + %)' }).click();
+  assert.equal(await p.locator('#expr').inputValue(), '=base_damage * (1 + damage_mult)');
+  assert.match(await p.getByTestId('preview').innerText(), /115/);
+  await p.keyboard.press('Escape');
+  assert.equal(await value(p, 'v_final'), '65 DMG');
+});
+await step('dragging snaps to alignment and shows guides; Alt bypasses', async () => {
+  const c = await mid(card(p, 'v_final')), z = await p.evaluate(() => Number(/scale\(([\d.]+)/.exec(document.getElementById('world').style.transform)[1]));
+  await p.mouse.move(c.x, c.y); await p.mouse.down();
+  await p.mouse.move(c.x + 5, c.y - 30, { steps: 3 }); await p.mouse.move(c.x + 5, c.y - 70 * z + 3, { steps: 3 });
+  assert.ok(await p.locator('.guide').count() > 0, 'no guides');
+  await shot(p, '3-guides'); await p.mouse.up();
+  assert.equal((await saved(p)).home.cards.v_final.y, 280);
+  await p.keyboard.press('Control+z');
+  await drag(p, c, { x: c.x, y: c.y - 70 * z + 3 }, ['Alt']);
+  assert.notEqual((await saved(p)).home.cards.v_final.y, 280);
+  await p.keyboard.press('Control+z');
+});
+await step('images keep their proportions when resized, and stretch with Shift', async () => {
+  await card(p, 'i_virus').click();
+  const h = await mid(card(p, 'i_virus').locator('[data-handle=se]'));
+  await drag(p, h, { x: h.x + 60, y: h.y + 10 });
+  let c = (await saved(p)).home.cards.i_virus;
+  assert.ok(c.w > 150 && Math.abs(c.w - c.h) <= 1, `${c.w}x${c.h}`);
+  await p.keyboard.press('Control+z');
+  await drag(p, h, { x: h.x + 60, y: h.y + 5 }, ['Shift']);
+  c = (await saved(p)).home.cards.i_virus;
+  assert.ok(c.w - c.h > 20);
+  await p.keyboard.press('Control+z');
+});
+await step('marquee, align and group into column', async () => {
+  const a = (await mid(card(p, 'i_tcell'))).b, b = (await mid(card(p, 'i_bact'))).b;
+  await drag(p, { x: a.x - 12, y: a.y - 12 }, { x: b.x + b.width + 12, y: b.y + b.height - 5 });
+  assert.equal(await p.locator('.card.is-selected').count(), 4);
+  await shot(p, '4-multi');
+  await p.getByRole('button', { name: 'Group into column' }).click();
+  await p.keyboard.press('Enter');
+  const home = (await saved(p)).home, col = Object.values(home.cards).find((c) => c.type === 'column' && c.id !== 'col_waves');
+  assert.equal(Object.values(home.cards).filter((c) => c.columnId === col.id).length, 4);
+  await p.keyboard.press('Control+z');
+});
+await step('columns: drag in at a position, drag out, collapse', async () => {
+  await p.keyboard.press('z');
+  const kid = await p.evaluate(() => document.querySelector('[data-card-id="col_waves"] [data-child]').dataset.cardId);
+  const n = await mid(card(p, 'n_live')), k = (await mid(card(p, kid))).b;
+  await drag(p, n, { x: k.x + 60, y: k.y + 6 });
+  let h = (await saved(p)).home.cards;
+  assert.deepEqual([h.n_live.columnId, h.n_live.order], ['col_waves', 1]);
+  await shot(p, '5-column');
+  await drag(p, { x: k.x + 60, y: k.y + 20 }, EMPTY);
+  h = (await saved(p)).home.cards;
+  assert.equal(h.n_live.columnId, undefined);
+  await p.keyboard.press('Control+z'); await p.keyboard.press('Control+z');
+  await p.getByRole('button', { name: 'Collapse column' }).click();
+  assert.equal(await card(p, kid).count(), 0);
+  await p.getByRole('button', { name: 'Expand column' }).click();
+});
+await step('linking from an anchor dot, restyling and labelling', async () => {
+  await card(p, 'i_macro').hover();
+  await drag(p, await mid(card(p, 'i_macro').locator('[data-anchor=bottom]')), await mid(card(p, 'v_final')));
+  await p.getByRole('button', { name: 'Elbow' }).click();
+  await p.getByRole('button', { name: 'Label', exact: true }).click();
+  await p.keyboard.type('boosts'); await p.keyboard.press('Enter');
+  const k = Object.values((await saved(p)).home.connectors).find((x) => x.label === 'boosts');
+  assert.deepEqual([k.from.cardId, k.to.cardId, k.style], ['i_macro', 'v_final', 'elbow']);
+  await shot(p, '6-link');
+  await p.mouse.click(EMPTY.x, EMPTY.y);
+});
+await step('nested boards: rename slug keeps formulas, drop into board, breadcrumbs', async () => {
+  const n = await mid(card(p, 'i_macro'));
+  await drag(p, n, await mid(card(p, 't_up')));
+  await card(p, 't_up').dblclick();
+  await p.waitForSelector('[data-card-id="v_time"]'); await p.waitForTimeout(150);
+  assert.match(p.url(), /#\/board\/upgrades$/);
+  assert.match(await p.locator('header nav').innerText(), /Game Design[\s\S]*Upgrades/);
+  await p.getByRole('button', { name: /1 Unsorted/ }).click(); await shot(p, '7-tray');
+  await drag(p, await mid(p.locator('[aria-label="Unsorted tray"] [data-card-id="i_macro"]')), { x: 700, y: 700 });
+  assert.equal((await saved(p)).upgrades.cards.i_macro.unsorted, undefined);
+  await p.locator('header nav').getByText('Upgrades').dblclick();
+  await p.keyboard.type('Tech Tree'); await p.keyboard.press('Enter');
+  await drag(p, await mid(card(p, 'i_macro')), await mid(p.locator('header nav').getByText('Game Design')));
+  await p.locator('header nav').getByText('Game Design').click();
+  await p.waitForSelector('[data-card-id="n_live"]');
+  assert.match(await card(p, 'n_live').innerText(), /16\.7 sec/);
+  assert.match((await saved(p)).home.cards.n_live.text, /tech_tree\.seconds_to_learn/);
+});
+await step('notes: write Markdown with an autocompleted live value', async () => {
+  await p.locator('[aria-label="Close tray"]').click();
+  await p.keyboard.press('z'); await p.mouse.dblclick(EMPTY.x, EMPTY.y);
+  await p.keyboard.type('# Plan\n- hits {{final'); await p.keyboard.press('Enter'); await p.keyboard.type('\n\n---\n**done**');
+  await shot(p, '8-note');
+  await p.keyboard.press('Escape'); await p.mouse.click(EMPTY.x + 200, EMPTY.y - 330);
+  const n = p.locator('#world [data-type=note]').filter({ hasText: 'Plan' });
+  assert.equal(await n.locator('h1').innerText(), 'Plan'); assert.equal(await n.locator('hr').count(), 1);
+  assert.match(await n.innerText(), /hits 65 DMG/);
+});
+await step('images from disk drop and paste; copy and paste of a formula cluster', async () => {
+  const data = readFileSync(join(root, 'web/public/seed/seed_virus.png')).toString('base64');
+  for (const type of ['drop', 'paste']) {
+    await p.evaluate(({ data, type }) => {
+      const f = new File([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], `${type}.png`, { type: 'image/png' }), dt = new DataTransfer();
+      dt.items.add(f);
+      if (type === 'drop') document.getElementById('viewport').dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: dt, clientX: 900, clientY: 700 }));
+      else window.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt }));
+    }, { data, type });
+    await p.waitForFunction((t) => [...document.querySelectorAll('#world img')].some((i) => i.alt === t), type);
+  }
+  assert.equal(Object.values((await saved(p)).home.cards).find((c) => c.caption === 'drop').frameless, true);
+  await p.keyboard.press('Escape');
+  for (const id of ['v_base', 'v_mult', 'v_final']) await card(p, id).click({ modifiers: ['Shift'] });
+  await p.keyboard.press('Control+c'); await p.mouse.move(1000, 400); await p.keyboard.press('Control+v');
+  const copy = Object.values((await saved(p)).home.cards).find((c) => c.key === 'final_damage_2');
+  assert.equal(copy.expr, '=base_damage_2 * damage_mult_2');
+});
+await step('wheel zooms at the cursor, space-drag pans, G toggles the grid, dark mode', async () => {
+  await p.mouse.click(EMPTY.x, 860); 
+  const at = async () => p.evaluate(() => document.getElementById('world').style.transform);
+  const a = await at(); await p.mouse.move(700, 500); await p.mouse.wheel(0, -120); await p.waitForTimeout(50);
+  const b = await at(); assert.notEqual(a, b);
+  await p.keyboard.down(' '); await drag(p, { x: 700, y: 500 }, { x: 760, y: 540 }); await p.keyboard.up(' ');
+  assert.notEqual(await at(), b);
+  await p.keyboard.press('g'); await p.keyboard.press('z');
+  await p.getByRole('button', { name: 'Dark mode' }).click(); await p.waitForTimeout(100); await shot(p, '9-dark');
+  await p.getByRole('button', { name: 'Light mode' }).click(); await p.keyboard.press('g');
+});
+let zip;
+await step('backup saves, PNG exports, and data survives a reload', async () => {
+  const dl = async (name) => { await p.getByRole('button', { name: 'Backup' }).click(); const [d] = await Promise.all([p.waitForEvent('download'), p.getByRole('menuitem', { name }).click()]); return d; };
+  const d = await dl(/Save full backup/); assert.match(d.suggestedFilename(), /\.gcanvas\.zip$/); zip = await d.path();
+  const png = readFileSync(await (await dl(/PNG/)).path()); assert.ok(png.readUInt32BE(16) > 1500);
+  if (shots) (await import('node:fs')).writeFileSync(join(shots, '10-export.png'), png);
+  const before = await saved(p); await p.reload(); await p.waitForSelector('[data-card-id="v_final"]');
+  assert.deepEqual(await idb(p), before);
+});
+await step('restore: import as sub-board, then replace, each undoable', async () => {
+  const restore = async (how) => {
+    await p.getByRole('button', { name: 'Backup' }).click();
+    const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.getByRole('menuitem', { name: /Restore/ }).click()]);
+    await fc.setFiles({ name: 'b.gcanvas.zip', mimeType: 'application/zip', buffer: readFileSync(zip) });
+    await p.getByRole('button', { name: how }).click(); await p.waitForSelector('dialog', { state: 'detached' });
+  };
+  await restore(/Import as new/); assert.equal(Object.keys(await saved(p)).length, 4);
+  await restore(/Replace workspace/); assert.equal(Object.keys(await saved(p)).length, 2);
+  await p.keyboard.press('Control+z'); assert.equal(Object.keys(await saved(p)).length, 4);
+  await p.keyboard.press('Control+z'); assert.equal(Object.keys(await saved(p)).length, 2);
+});
+
+console.log('Local AI Bridge');
+bridge = spawn(process.execPath, [join(root, 'bridge/dist/index.mjs')], { env, stdio: 'ignore' });
+for (let i = 0; i < 100 && !(await fetch(`${bridgeUrl}/api/health`).then((r) => r.ok, () => false)); i++) await new Promise((r) => setTimeout(r, 100));
+const remote = async () => (await (await fetch(`${bridgeUrl}/api/workspace`)).json()).workspace;
+const ai = async (ops, label) => { const r = await fetch(`${bridgeUrl}/api/ops`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ops, label, source: 'ai' }) }); assert.ok(r.ok, await r.text()); };
+const connect = async (q) => { await q.getByTestId('bridge-badge').click(); await q.getByRole('button', { name: 'Connect', exact: true }).click(); };
+await step('diverged versions prompt; pushing sends boards and images', async () => {
+  await connect(p);
+  await p.getByText('Two versions of this workspace').waitFor(); await shot(p, '11-conflict');
+  await p.getByRole('button', { name: /this browser’s version/ }).click();
+  await p.getByText('Local AI Bridge: Connected').waitFor(); await p.waitForTimeout(700);
+  const w = await remote();
+  assert.ok(Object.values(w.boards.home.cards).some((c) => c.key === 'final_damage_2'));
+  for (const a of Object.values(w.manifest.assets)) assert.ok(existsSync(join(dir, 'assets', `${a.id}.${a.ext}`)), a.name);
+});
+let q;
+await step('an untouched browser takes the folder version without asking', async () => {
+  q = await open('second'); await connect(q);
+  await q.getByText('Local AI Bridge: Connected').waitFor(); await q.waitForFunction(() => [...document.querySelectorAll('#world img')].some((i) => i.alt === 'drop' && i.naturalWidth));
+});
+await step('AI edits appear live with a pulse, in history, and revert with one click', async () => {
+  const w = await remote();
+  await ai([{ t: 'card', b: 'home', id: 'v_base', v: { ...w.boards.home.cards.v_base, expr: '80' } }], 'Raised base damage');
+  for (const x of [p, q]) await x.waitForFunction(() => document.querySelector('[data-card-id="v_final"] [data-testid=value]').textContent === '104 DMG');
+  assert.ok(await card(p, 'v_base').locator('.ai-pulse').count());
+  await p.getByRole('button', { name: 'History' }).click(); await p.getByText('Raised base damage').waitFor(); await p.waitForTimeout(350); await shot(p, '12-ai');
+  await p.locator('li').filter({ hasText: 'Raised base damage' }).getByRole('button', { name: 'Revert' }).click();
+  await q.waitForFunction(() => document.querySelector('[data-card-id="v_final"] [data-testid=value]').textContent === '65 DMG');
+  await p.getByRole('button', { name: 'Close history' }).click();
+});
+await step('two tabs and an AI editing at once all converge', async () => {
+  const w = await remote();
+  await Promise.all([
+    (async () => { await card(p, 'v_mult').click(); for (let i = 0; i < 25; i++) await p.keyboard.press('ArrowDown'); })(),
+    (async () => { await card(q, 'n_intro').click(); for (let i = 0; i < 25; i++) await q.keyboard.press('ArrowRight'); })(),
+    (async () => { for (let i = 0; i < 15; i++) await ai([{ t: 'card', b: 'home', id: 'v_base', v: { ...w.boards.home.cards.v_base, expr: String(50 + i) } }], 'tick'); })(),
+  ]);
+  await p.waitForTimeout(1500);
+  const r = (await remote()).boards, a = await saved(p), b = await saved(q);
+  assert.deepEqual(a.home.cards, r.home.cards); assert.deepEqual(b.home.cards, r.home.cards);
+  assert.equal(r.home.cards.v_base.expr, '64');
+});
+await step('losing the bridge keeps working offline, and offline edits push on reconnect', async () => {
+  bridge.kill(); await p.getByText('Browser Offline Mode').or(p.getByText('Connecting to bridge…')).first().waitFor();
+  await setFormula(p, 'v_mult', '2');
+  bridge = spawn(process.execPath, [join(root, 'bridge/dist/index.mjs')], { env, stdio: 'ignore' });
+  await p.getByText('Local AI Bridge: Connected').waitFor({ timeout: 15000 }); await p.waitForTimeout(600);
+  assert.equal((await remote()).boards.home.cards.v_mult.expr, '2');
+});
+
+await step('no uncaught page or console errors', async () => assert.deepEqual(errors, []));
+await browser.close(); pages.close(); bridge?.kill(); rmSync(dir, { recursive: true, force: true });
+console.log(failures ? `\n${failures} failed` : '\nAll passed');
+process.exit(failures ? 1 : 0);

@@ -1,0 +1,240 @@
+{
+  "id": "home",
+  "title": "Game Design",
+  "slug": "game_design",
+  "parentBoardId": null,
+  "color": "lime",
+  "icon": "layout",
+  "cards": {
+    "n_intro": {
+      "id": "n_intro",
+      "x": 0,
+      "y": 0,
+      "w": 300,
+      "h": 0,
+      "z": 1,
+      "type": "note",
+      "text": "# Immune Defense\nHold the heart against waves of invaders.\n\n---\n**Defenders** hunt what gets through.\n**Invaders** arrive in waves and mutate."
+    },
+    "i_tcell": {
+      "id": "i_tcell",
+      "x": 400,
+      "y": 0,
+      "w": 120,
+      "h": 120,
+      "z": 2,
+      "type": "image",
+      "assetId": "seed_tcell",
+      "caption": "T-Cell",
+      "frameless": true
+    },
+    "i_macro": {
+      "id": "i_macro",
+      "x": 560,
+      "y": 0,
+      "w": 120,
+      "h": 120,
+      "z": 3,
+      "type": "image",
+      "assetId": "seed_macrophage",
+      "caption": "Macrophage",
+      "frameless": true
+    },
+    "i_virus": {
+      "id": "i_virus",
+      "x": 800,
+      "y": 0,
+      "w": 120,
+      "h": 120,
+      "z": 4,
+      "type": "image",
+      "assetId": "seed_virus",
+      "caption": "Virus",
+      "frameless": true
+    },
+    "i_bact": {
+      "id": "i_bact",
+      "x": 960,
+      "y": 0,
+      "w": 120,
+      "h": 120,
+      "z": 5,
+      "type": "image",
+      "assetId": "seed_bacterium",
+      "caption": "Bacterium",
+      "frameless": true
+    },
+    "v_base": {
+      "id": "v_base",
+      "x": 400,
+      "y": 280,
+      "w": 180,
+      "h": 0,
+      "z": 6,
+      "type": "value",
+      "label": "Base Damage",
+      "key": "base_damage",
+      "expr": "50"
+    },
+    "v_mult": {
+      "id": "v_mult",
+      "x": 400,
+      "y": 420,
+      "w": 180,
+      "h": 0,
+      "z": 7,
+      "type": "value",
+      "label": "Damage Mult",
+      "key": "damage_mult",
+      "expr": "1.3",
+      "format": {
+        "suffix": "x"
+      }
+    },
+    "v_final": {
+      "id": "v_final",
+      "x": 700,
+      "y": 350,
+      "w": 200,
+      "h": 0,
+      "z": 8,
+      "type": "value",
+      "label": "Final Damage",
+      "key": "final_damage",
+      "expr": "=base_damage * damage_mult",
+      "format": {
+        "suffix": "DMG"
+      }
+    },
+    "n_live": {
+      "id": "n_live",
+      "x": 980,
+      "y": 350,
+      "w": 270,
+      "h": 0,
+      "z": 9,
+      "color": "yellow",
+      "type": "note",
+      "text": "Current Final Damage: **{{final_damage}}**\n\nLearning takes {{upgrades.seconds_to_learn}}"
+    },
+    "t_up": {
+      "id": "t_up",
+      "x": 80,
+      "y": 280,
+      "w": 140,
+      "h": 0,
+      "z": 10,
+      "type": "board",
+      "boardId": "upgrades"
+    },
+    "col_waves": {
+      "id": "col_waves",
+      "x": 0,
+      "y": 580,
+      "w": 300,
+      "h": 0,
+      "type": "column",
+      "title": "Wave plan",
+      "collapsed": false
+    },
+    "c_dm0vn28wo08y": {
+      "id": "c_dm0vn28wo08y",
+      "x": 0,
+      "y": 0,
+      "w": 240,
+      "h": 0,
+      "z": 11,
+      "columnId": "col_waves",
+      "order": 1,
+      "type": "note",
+      "text": "**Wave 1-3**\nBacteria only. Teach the player to aim."
+    },
+    "c_4ve3le5io08y": {
+      "id": "c_4ve3le5io08y",
+      "x": 0,
+      "y": 0,
+      "w": 240,
+      "h": 0,
+      "z": 12,
+      "columnId": "col_waves",
+      "order": 2,
+      "color": "blue",
+      "type": "note",
+      "text": "**Wave 4-6**\nViruses join. They ignore the first hit."
+    },
+    "c_im4dlft6o08y": {
+      "id": "c_im4dlft6o08y",
+      "x": 0,
+      "y": 0,
+      "w": 250,
+      "h": 0,
+      "z": 13,
+      "columnId": "col_waves",
+      "order": 3,
+      "type": "checklist",
+      "title": "Before playtest",
+      "items": [
+        {
+          "id": "a",
+          "text": "Tune T-Cell damage",
+          "done": true
+        },
+        {
+          "id": "b",
+          "text": "Virus shield sprite",
+          "done": false
+        },
+        {
+          "id": "c",
+          "text": "Wave timer sound",
+          "done": false
+        }
+      ]
+    }
+  },
+  "connectors": {
+    "k_tb8n40owo08y": {
+      "id": "k_tb8n40owo08y",
+      "from": {
+        "cardId": "v_base"
+      },
+      "to": {
+        "cardId": "v_final"
+      },
+      "style": "curve",
+      "arrowEnd": true
+    },
+    "k_6rovf5g7o08y": {
+      "id": "k_6rovf5g7o08y",
+      "from": {
+        "cardId": "v_mult"
+      },
+      "to": {
+        "cardId": "v_final"
+      },
+      "style": "curve",
+      "arrowEnd": true
+    },
+    "k_tkonqa2uo08y": {
+      "id": "k_tkonqa2uo08y",
+      "from": {
+        "cardId": "i_tcell"
+      },
+      "to": {
+        "cardId": "v_base"
+      },
+      "style": "straight",
+      "label": "deals"
+    },
+    "k_rlynfugyo08y": {
+      "id": "k_rlynfugyo08y",
+      "from": {
+        "cardId": "t_up"
+      },
+      "to": {
+        "cardId": "v_base"
+      },
+      "style": "straight"
+    }
+  }
+}

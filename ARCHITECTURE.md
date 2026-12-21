@@ -1,0 +1,72 @@
+# Architecture
+
+```
+shared/   Types and Zod schemas, formula engine, change ops, board mutations, layout. No I/O.
+web/      Vite + React 19 single-page app. Works alone from static hosting.
+bridge/   Local server: files, WebSocket sync, MCP over stdio and HTTP, Playwright screenshots.
+workspace/  Your boards as files (created by the bridge).
+```
+
+`shared` is the only place rules live. The browser and the bridge import the same code, so a formula, a rename or a delete behaves identically whoever does it.
+
+## Interaction model
+
+Researched from Milanote's help centre and the reference screenshots: light grey canvas, white cards, frameless sprites with a caption box below, straight centre-to-centre lines clipped at the card edge, board tiles with live counts, breadcrumbs, an Unsorted tray, double-click for a note, arrow-key nudging and `Z` to fit. Milanote uses Alt-drag to duplicate; here Alt skips snapping and Ctrl+D duplicates.
+
+The canvas is custom: one CSS-transformed `#world` element holding real DOM cards plus one SVG layer for links. No canvas library is used.
+
+- `store.ts` holds the workspace and UI state. A second store, `useLive`, holds pointer-rate state (drag offset, guides) so dragging re-renders only what moves. A drag is committed once, on release.
+- `geometry.ts` answers "where is this card right now", merging stored position, live drag and measured DOM size.
+- `snap.ts` and `route.ts` are pure and unit tested.
+
+## Data
+
+```
+manifest.json      { version, id, name, rootBoardId, assets: { id: { id, ext, name, w, h } } }
+boards/<id>.json   { id, title, slug, parentBoardId, color, icon, cards: {id: Card}, connectors: {id: Connector} }
+assets/<id>.<ext>  image files
+```
+
+Card types: `note`, `image`, `board`, `column`, `checklist`, `value`. All share `x y w h z color`, and optionally `columnId` + `order` (inside a column) or `unsorted` (in the tray). `h` is a minimum height, except for images where it is the exact picture height. Connector ends are `{ cardId, side? }` or a free `{ x, y }`.
+
+Ids double as file names and are limited to `[A-Za-z0-9_-]`. `normalizeWorkspace` repairs anything loaded from outside: dangling links, duplicate keys, orphaned boards, parent loops.
+
+## Formula engine
+
+`formula.ts` tokenizes, parses by recursive descent into an AST, and walks it. There is no `eval` or `new Function`, and nesting depth is capped.
+
+`compute.ts` evaluates the whole workspace:
+
+1. Build a dependency graph from references, plus user-drawn arrows when a formula uses `INPUTS`.
+2. Evaluate in topological order (Kahn). This is a loop, not recursion, so chains can be any length.
+3. Whatever cannot be ordered is on or behind a cycle and gets `#CYCLE!`, with the loop named.
+
+Errors flow downstream and keep their origin ("From Base Damage: ..."). `transact()` wraps every edit: it rewrites references after renames and moves, and keeps automatic links in step with formulas. Automatic links are left out of `INPUTS`, otherwise `=SUM(INPUTS) * mult` would add `mult` to its own sum.
+
+## Changes and sync
+
+Every edit, from anyone, becomes a list of ops: put or delete one card, connector, board or asset. `diffWorkspace` creates them and `applyOps` applies them. Undo is the reverse diff, so undoing your change never wipes out an AI edit made since.
+
+**Standalone.** IndexedDB holds one record per board and images as Blobs. Tabs share ops over a BroadcastChannel.
+
+**Bridge.** The browser sends ops over a WebSocket. The bridge applies them in arrival order, writes files atomically and broadcasts to everyone, sender included. Until a tab sees its own ops come back it replays them on top of incoming ones, so all sides settle on the server's order. Each message carries a hash of the full workspace; a mismatch after traffic settles triggers a refetch.
+
+On connecting, hashes are compared with the last synced state. If only one side changed, it wins silently. If both did, the user picks.
+
+Direct edits to the JSON files are noticed within a second. A file that does not parse is ignored, reported to agents, and copied to `trash/` if a later change has to overwrite it.
+
+**stdio MCP** checks for a running bridge on every call. If there is one on the same folder it goes through it, otherwise it uses the files directly.
+
+## MCP tools
+
+`list_boards` `get_board` `create_board` `rename_board` `move_board` `delete_board` `add_cards` `update_cards` `move_cards` `delete_cards` `add_image` `add_connectors` `update_connector` `delete_connectors` `align_and_layout` `evaluate_formulas` `screenshot_board` `list_history` `revert_snapshot`
+
+Each call is one history entry. `screenshot_board` opens `/?capture=1&board=<id>`, waits for layout and images, and returns the PNG path with every card's pixel position. In `revert_snapshot`, `change` undoes one entry and `restore` returns to just before it.
+
+## Security
+
+The bridge can change files, so it binds to 127.0.0.1, checks Host and Origin on HTTP and WebSocket, and sends CORS and private-network headers only to allowed origins. `/mcp` is refused to any non-local web page, because `add_image` reads local paths. Images are identified by content, not by extension. SVGs are only shown through `<img>` and served with a sandboxing CSP. Notes render to React nodes, never to HTML strings.
+
+## Licences
+
+Direct dependencies are MIT, Apache-2.0 or ISC (jszip is used under its MIT option). Through them come `lightningcss` (MPL-2.0, build time only, required by Vite and Tailwind), `qs` (BSD-3-Clause, via Express) and `pako` (MIT and Zlib, via jszip).
