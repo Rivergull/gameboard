@@ -1,6 +1,6 @@
 import {
   Archive, CheckSquare, ChevronRight, CircleHelp, Columns3, Download, FileJson, FolderInput, Grid3x3, History, Home, Image as ImageIcon, Inbox, LayoutDashboard, Link2, LoaderCircle, Maximize,
-  Minus, Moon, MoveUpRight, Plug, PlugZap, Plus, Redo2, RotateCcw, Settings2, StickyNote, Sun, Trash2, Undo2, Variable, X, type LucideIcon,
+  Minus, Moon, MoveUpRight, Plug, PlugZap, Plus, Redo2, RotateCcw, Settings2, SquareSplitHorizontal, StickyNote, Sun, Trash2, Undo2, Variable, X, type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { breadcrumbs, renameBoard, type Board } from '@gameboard/shared';
@@ -11,7 +11,8 @@ import { CardView } from '../canvas/CardView.tsx';
 import { fitContent, toWorld, zoomAt } from '../canvas/geometry.ts';
 import { createAt, deleteCards, dropAt, formulaHooks, freeSpot, linkable, linkSelection, TOOL_LABEL, type Tool } from '../canvas/interact.ts';
 import { EditableText } from '../cards/shared.tsx';
-import { get, mutate, openBoard, redo, revertLocal, set, setLive, setSettings, toast, undo, useLive, useStore, type Settings } from '../store.ts';
+import { get, live, mutate, openBoard, redo, revertLocal, set, setLive, setSettings, toast, undo, useLive, useStore, type Settings } from '../store.ts';
+import { activateAt, toggleSplit } from '../panes.ts';
 import { deleteConnector } from './SelectionBar.tsx';
 
 const report = (p: Promise<unknown>) => void p.catch((e: Error) => toast(e.message));
@@ -64,7 +65,7 @@ function Crumb({ b, last, root }: { b: Board; last: boolean; root: boolean }) {
 export function TopBar() {
   const ws = useStore((s) => s.ws), boardId = useStore((s) => s.boardId);
   const canUndo = useStore((s) => s.undo.length > 0), canRedo = useStore((s) => s.redo.length > 0);
-  const bridge = useStore((s) => s.bridge), settings = useStore((s) => s.settings), historyOpen = useStore((s) => s.historyOpen);
+  const bridge = useStore((s) => s.bridge), settings = useStore((s) => s.settings), historyOpen = useStore((s) => s.historyOpen), split = useStore((s) => !!s.split);
   const crumbs = breadcrumbs(ws, boardId);
   const badge = { offline: ['Browser Offline Mode', 'bg-muted', Plug], connecting: ['Connecting to bridge…', 'bg-warn', LoaderCircle], connected: ['Local AI Bridge: Connected', 'bg-good', PlugZap], conflict: ['Choose a version', 'bg-warn', PlugZap] }[bridge] as [string, string, LucideIcon];
   return (
@@ -76,6 +77,7 @@ export function TopBar() {
         <span className={`h-2 w-2 rounded-full ${badge[1]}`} /><span className="hidden md:inline">{badge[0]}</span>
       </button>
       <span className="mx-1 h-5 w-px bg-line" />
+      <button className={`top-btn ${split ? 'bg-hover !text-accent' : ''}`} aria-label="Split view" title={`${split ? 'Close split view' : 'Split view: two boards side by side'} (Alt+S)`} aria-pressed={split} onClick={toggleSplit}><SquareSplitHorizontal size={17} /></button>
       <button className="top-btn" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!canUndo} onClick={undo}><Undo2 size={17} /></button>
       <button className="top-btn" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={!canRedo} onClick={redo}><Redo2 size={17} /></button>
       <button className={`top-btn ${historyOpen ? 'bg-hover' : ''}`} aria-label="History" title="History and AI changes" aria-expanded={historyOpen} onClick={() => set({ historyOpen: !historyOpen })}><History size={17} /></button>
@@ -132,12 +134,13 @@ export function Toolbar() {
     const move = (ev: PointerEvent) => {
       if (!dragging && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
       dragging = true;
+      activateAt(ev.clientX, ev.clientY);
       setLive({ ghost: { label: TOOL_LABEL[tool], x: ev.clientX, y: ev.clientY }, drop: tool === 'line' ? null : keepColumn(dropAt(ev.clientX, ev.clientY, new Set(), new Set([tool]))) });
     };
     const up = (ev: PointerEvent) => {
       removeEventListener('pointermove', move);
       removeEventListener('pointerup', up);
-      const drop = keepColumn(useLive.getState().drop);
+      const drop = keepColumn(live().drop);
       setLive({ ghost: null, drop: null });
       if (!dragging) return activateTool(tool);
       if (document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-chrome]')) return;
@@ -187,10 +190,11 @@ export function Tray() {
   const open = useStore((s) => s.trayOpen), b = useStore((s) => s.ws.boards[s.boardId]), historyOpen = useStore((s) => s.historyOpen);
   const over = useLive((s) => s.drop?.kind === 'tray');
   const cards = Object.values(b?.cards ?? {}).filter((c) => c.unsorted);
-  const right = historyOpen ? 'right-[332px]' : 'right-3';
-  if (!open) return <button data-chrome data-drop="tray" className={`panel absolute top-16 z-20 flex h-9 items-center gap-1.5 px-3 text-[13px] ${right} ${over ? 'ring-2 ring-accent' : ''} ${cards.length ? 'font-semibold' : 'text-ink-2'}`} onClick={() => set({ trayOpen: true })}><Inbox size={15} />{cards.length} Unsorted</button>;
+  const split = useStore((s) => !!s.split);
+  const right = historyOpen && !split ? 'right-[332px]' : 'right-3', top = split ? 'top-3' : 'top-16';
+  if (!open) return <button data-chrome data-drop="tray" className={`panel absolute z-20 flex h-9 items-center gap-1.5 px-3 text-[13px] ${right} ${top} ${over ? 'ring-2 ring-accent' : ''} ${cards.length ? 'font-semibold' : 'text-ink-2'}`} onClick={() => set({ trayOpen: true })}><Inbox size={15} />{cards.length} Unsorted</button>;
   return (
-    <aside className={`panel absolute bottom-16 top-16 z-20 flex w-[264px] flex-col ${right} ${over ? 'ring-2 ring-accent' : ''}`} data-chrome data-drop="tray" data-scroll aria-label="Unsorted tray">
+    <aside className={`panel absolute bottom-16 z-20 flex w-[264px] flex-col ${right} ${top} ${over ? 'ring-2 ring-accent' : ''}`} data-chrome data-drop="tray" data-scroll aria-label="Unsorted tray">
       <div className="flex h-11 shrink-0 items-center justify-between border-b border-line pl-3.5 pr-1.5 text-[13.5px] font-semibold">{cards.length} Unsorted<button className="icon-btn" aria-label="Close tray" onClick={() => set({ trayOpen: false })}><X size={15} /></button></div>
       <div className="flex-1 space-y-3 overflow-y-auto p-3">
         {cards.map((c) => <CardView key={c.id} card={c} tray />)}
@@ -234,7 +238,7 @@ export function HistoryDrawer() {
 
 const KEYS: [string, string][] = [
   ['Double-click', 'New note, open board, or edit card'], ['Space + drag', 'Pan (also middle mouse, or two fingers)'], ['Scroll wheel', 'Zoom at the cursor'], ['Z', 'Fit content'], ['Ctrl 0', 'Zoom to 100%'],
-  ['N V I B C T', 'Note, Value, Image, Board, Column, To-do'], ['L', 'Link the selected cards into the last one, or pick two cards to link'], ['Ctrl or Shift click', 'Add to or remove from selection'], ['Alt while dragging', 'Skip snapping'], ['G', 'Snap to grid'],
+  ['N V I B C T', 'Note, Value, Image, Board, Column, To-do'], ['L', 'Link the selected cards into the last one, or pick two cards to link'], ['Ctrl or Shift click', 'Add to or remove from selection'], ['Alt while dragging', 'Skip snapping'], ['G', 'Snap to grid'], ['Alt S', 'Split view: two boards side by side'],
   ['Arrows', 'Nudge 1 px, with Shift 10 px'], ['Enter', 'Edit the selected card'], ['Ctrl D', 'Duplicate'], ['Ctrl C, Ctrl V', 'Copy and paste cards, images or text'], ['Ctrl Z, Ctrl Shift Z', 'Undo and redo'], ['Delete', 'Delete selection'],
 ];
 function Dialog({ title, children, onClose, wide }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean }) {
@@ -293,14 +297,14 @@ export function Modals() {
 }
 
 export function Overlays() {
-  const t = useStore((s) => s.toast), tip = useLive((s) => s.tip), ghost = useLive((s) => s.ghost), connecting = useStore((s) => s.connectMode), linking = useLive((s) => !!s.draft), editing = useStore((s) => !!s.valueEdit);
+  const t = useStore((s) => s.toast), tip = useLive((s) => s.tip), ghost = useLive((s) => s.ghost), connecting = useStore((s) => s.connectMode), linking = useLive((s) => !!s.draft), split = useStore((s) => !!s.split), editing = useStore((s) => !!s.valueEdit);
   useEffect(() => { if (!t) return; const x = setTimeout(() => set({ toast: null }), t.undo ? 7000 : 4500); return () => clearTimeout(x); }, [t]);
   return (
     <>
       <div aria-live="polite" className="pointer-events-none absolute bottom-16 left-1/2 z-50 -translate-x-1/2">
         {t && <div className="pointer-events-auto flex max-w-[480px] items-center gap-3 rounded-lg bg-[#262b3a] px-4 py-2.5 text-[13.5px] text-white shadow-pop" data-chrome>{t.text}{t.undo && <button className="font-semibold underline underline-offset-2" onClick={() => { undo(); set({ toast: null }); }}>Undo</button>}</div>}
       </div>
-      {connecting && <div className="absolute left-1/2 top-16 z-20 -translate-x-1/2 rounded-full bg-[#262b3a] px-4 py-1.5 text-[13px] text-white" data-chrome>{linking ? 'Now click the card to link it to.' : 'Click the card to link from.'} Esc to stop.</div>}
+      {connecting && <div className={`pointer-events-none absolute left-1/2 z-20 -translate-x-1/2 rounded-full ${split ? 'top-[100px]' : 'top-16'} bg-[#262b3a] px-4 py-1.5 text-[13px] text-white`} data-chrome>{linking ? 'Now click the card to link it to.' : 'Click the card to link from.'} Esc to stop.</div>}
       {tip && !editing && <div role="tooltip" className="pointer-events-none fixed z-50 max-w-sm -translate-x-1/2 rounded-md bg-[#262b3a] px-3 py-2 text-[12.5px] leading-5 text-white shadow-pop" style={{ left: tip.x, top: tip.y }}><div className={`break-words font-mono ${tip.error ? 'text-[#ffb4a8]' : ''}`}>{tip.title}</div>{tip.body && <div className="text-white/80">{tip.body}</div>}</div>}
       {ghost && <div className="pointer-events-none fixed z-50 rounded-md border border-accent bg-surface px-4 py-2.5 text-[13px] shadow-pop" style={{ left: ghost.x + 8, top: ghost.y + 8 }}>{ghost.label}</div>}
     </>

@@ -5,6 +5,7 @@ import { Capture } from './Capture.tsx';
 import { connectBridge } from './bridge.ts';
 import { installClipboard } from './clipboard.ts';
 import { kvSet, loadWorkspace, saveAll } from './db.ts';
+import { restoreSplit } from './panes.ts';
 import { capture, get, set, syncRoute, toast } from './store.ts';
 import './styles.css';
 
@@ -27,6 +28,7 @@ async function start(): Promise<void> {
   set({ ws, boardId: ws.manifest.rootBoardId, results: computeWorkspace(ws) });
   syncRoute();
   set({ ready: true });
+  restoreSplit();
   addEventListener('hashchange', syncRoute);
   installClipboard();
   root.render(<App />);

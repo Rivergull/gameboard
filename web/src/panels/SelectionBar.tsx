@@ -1,14 +1,14 @@
 import {
   AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceAround, AlignStartHorizontal, AlignStartVertical,
-  AlignVerticalSpaceAround, ArrowLeft, ArrowRight, Bold, Columns3, Copy, CornerDownRight, FolderOpen, Frame, Heading, Italic, Link2, List, Minus, MoveHorizontal, PencilLine, Spline,
+  AlignVerticalSpaceAround, ArrowLeft, ArrowRight, Bold, Columns3, Copy, CornerDownRight, Droplet, FolderOpen, Frame, Heading, Italic, Link2, List, Minus, MoveHorizontal, PencilLine, Spline,
   Slash, Trash2, Type, Variable, type LucideIcon,
 } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
-  alignRects, BOARD_ICONS, COLORS, distributeRects, groupIntoColumn, unionRect, type Align, type Card, type Color, type Connector, type Placed, type Positions,
+  alignRects, BOARD_ICONS, editCard, COLORS, distributeRects, groupIntoColumn, unionRect, type Align, type Card, type Color, type Connector, type Placed, type Positions,
 } from '@gameboard/shared';
 import { openCard } from '../canvas/CardView.tsx';
-import { rectOf, routeOf, viewportEl } from '../canvas/geometry.ts';
+import { floatX, insets, rectOf, routeOf, viewportEl } from '../canvas/geometry.ts';
 import { deleteCards, linkable, linkSelection } from '../canvas/interact.ts';
 import { duplicate } from '../clipboard.ts';
 import { noteEditor, type Format } from '../cards/Note.tsx';
@@ -21,13 +21,49 @@ export function Btn({ icon: I, label, onClick, active, danger }: { icon: LucideI
 }
 const Sep = () => <span className="mx-0.5 h-5 w-px bg-line" />;
 
-function Swatches({ value, onPick, kind }: { value?: Color; onPick: (c: Color) => void; kind: 'tint' | 'solid' | 'line' }) {
+/** Open state for a small menu that closes on Escape or a press anywhere else. */
+function usePopover(): [boolean, (v: boolean) => void, RefObject<HTMLDivElement | null>] {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const press = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    // Only the menu closes: the selection behind it stays.
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } };
+    addEventListener('pointerdown', press, true);
+    addEventListener('keydown', key, true);
+    return () => { removeEventListener('pointerdown', press, true); removeEventListener('keydown', key, true); };
+  }, [open]);
+  return [open, setOpen, ref];
+}
+
+/** One droplet showing the current colour; a click opens the palette. */
+function ColorDrop({ value, onPick, kind, label = 'Colour' }: { value?: Color; onPick: (c: Color) => void; kind: 'tint' | 'solid' | 'line'; label?: string }) {
+  const [open, setOpen, ref] = usePopover();
+  const pop = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState({ left: 0, top: 0 });
+  useLayoutEffect(() => {
+    if (!open) return;
+    // On the far side of the toolbar from the card, so it stays visible, unless there is no room there.
+    const b = ref.current!.getBoundingClientRect(), { offsetWidth: w, offsetHeight: h } = pop.current!;
+    const ceiling = viewportEl()!.getBoundingClientRect().top + insets().top;
+    const below = !!ref.current!.closest('[data-below]'), roomAbove = b.top - h - 12 >= ceiling, roomBelow = b.bottom + h + 20 <= innerHeight;
+    const x = Math.min(innerWidth - w - 8, Math.max(84, b.left + b.width / 2 - w / 2));
+    setAt({ left: x - b.left, top: (below && roomBelow) || !roomAbove ? b.height + 12 : -h - 12 });
+  }, [open, ref]);
   return (
-    <div className="flex items-center gap-1 px-1">
-      {COLORS.filter((c) => kind === 'tint' || c !== 'white').map((c) => (
-        <button key={c} aria-label={c} title={c} aria-pressed={value === c} onPointerDown={(e) => e.preventDefault()} onClick={() => onPick(c)}
-          className={`h-[18px] w-[18px] rounded-full border ${value === c ? 'border-ink ring-1 ring-ink' : 'border-black/15'}`} style={{ background: `var(--${kind}-${c})` }} />
-      ))}
+    <div className="relative" ref={ref}>
+      <button className={`icon-btn ${open ? 'is-active' : ''}`} aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} data-testid="color-drop" onPointerDown={(e) => e.preventDefault()} onClick={() => setOpen(!open)}>
+        <Droplet size={18} strokeWidth={1.6} className="text-ink-2" fill={value ? `var(--${kind}-${value})` : kind === 'line' ? 'var(--wire)' : 'none'} />
+      </button>
+      {open && (
+        <div ref={pop} role="menu" aria-label={label} data-testid="color-menu" className="panel absolute z-10 grid w-max grid-cols-6 gap-2 p-2.5" style={at}>
+          {COLORS.filter((c) => kind === 'tint' || c !== 'white').map((c) => (
+            <button key={c} role="menuitemradio" aria-label={c} title={c} aria-checked={value === c} className="swatch" style={{ background: `var(--${kind}-${c})` }}
+              onPointerDown={(e) => e.preventDefault()} onClick={() => { setOpen(false); onPick(c); }} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -60,12 +96,19 @@ export function SelectionBar() {
     if (cards.length > 1) content = <MultiTools rects={rects.filter((r) => !b.cards[r.id]!.columnId)} ids={sel} />;
     else content = <SingleTools id={sel[0]!} editing={editing === sel[0]} />;
   }
-  const cx = (at.x + at.w / 2) * view.z + view.x, top = at.y * view.z + view.y - 54, bottom = (at.y + at.h) * view.z + view.y + 14;
-  const y = top > 62 ? top : bottom < vp.clientHeight - 60 ? bottom : 70;
+  const lo = insets().top, cx = (at.x + at.w / 2) * view.z + view.x, top = at.y * view.z + view.y - 54, bottom = (at.y + at.h) * view.z + view.y + 14;
+  const y = top >= lo ? top : bottom < vp.clientHeight - 60 ? bottom : lo + 6;
+  return <Bar cx={cx} y={y} vp={vp} below={top < lo}>{content}</Bar>;
+}
+
+function Bar({ cx, y, vp, below, children }: { cx: number; y: number; vp: HTMLElement; below: boolean; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [w, setW] = useState(0);
+  useLayoutEffect(() => { setW(ref.current!.offsetWidth); });
   return (
-    <div className="panel absolute z-20 flex h-10 items-center gap-0.5 whitespace-nowrap px-1.5" data-chrome data-testid="selection-bar" onPointerDown={(e) => e.stopPropagation()}
-      style={{ left: `clamp(84px, ${cx}px, calc(100% - 12px))`, top: y, transform: `translateX(clamp(calc(-1 * (${cx}px - 84px)), -50%, 0px))` }}>
-      {content}
+    <div ref={ref} className="panel absolute z-20 flex h-10 items-center gap-0.5 whitespace-nowrap px-1.5" data-chrome data-testid="selection-bar" data-below={below || undefined} onPointerDown={(e) => e.stopPropagation()}
+      style={{ left: floatX(cx, w, vp), top: y }}>
+      {children}
     </div>
   );
 }
@@ -78,6 +121,20 @@ function nameOf(c: Card): string {
 
 function MultiTools({ rects, ids }: { rects: Placed[]; ids: string[] }) {
   const align = (how: Align, label: string, icon: LucideIcon) => <Btn icon={icon} label={label} onClick={() => applyPositions(label, alignRects(rects, how))} />;
+  const b = board(), paintable = ids.filter((id) => b.cards[id] && b.cards[id]!.type !== 'image');
+  const colors = new Set(paintable.map((id) => { const c = b.cards[id]!; return c.type === 'board' ? get().ws.boards[c.boardId]?.color : c.color ?? 'white'; }));
+  const shared = colors.size === 1 ? [...colors][0] : undefined;
+  const paint = (color: Color) => {
+    const here = get().boardId;
+    mutate('Changed colour', (d) => {
+      for (const id of paintable) {
+        const c = d.boards[here]!.cards[id];
+        // Board tiles have no white, so they keep their colour when the rest go back to white.
+        if (c?.type === 'board') { if (color !== 'white') d.boards[c.boardId]!.color = color; }
+        else if (c) editCard(d, here, id, { color: color === 'white' ? (null as never) : color });
+      }
+    });
+  };
   const links = linkable(), last = links.length > 1 ? board().cards[links[links.length - 1]!] : undefined;
   return (
     <>
@@ -88,6 +145,7 @@ function MultiTools({ rects, ids }: { rects: Placed[]; ids: string[] }) {
       <Btn icon={AlignHorizontalSpaceAround} label="Distribute horizontally" onClick={() => applyPositions('Distributed horizontally', distributeRects(rects, 'horizontal'))} />
       <Btn icon={AlignVerticalSpaceAround} label="Distribute vertically" onClick={() => applyPositions('Distributed vertically', distributeRects(rects, 'vertical'))} />
       <Sep />
+      {paintable.length > 0 && <><ColorDrop kind="tint" value={shared} label="Colour of selected cards" onPick={paint} /><Sep /></>}
       <Btn icon={Columns3} label="Group into column" onClick={() => {
         const u = unionRect(rects)!, here = get().boardId, order = [...rects].sort((a, c) => a.y - c.y || a.x - c.x).map((r) => r.id).filter((id) => board().cards[id]!.type !== 'column');
         if (!order.length) return;
@@ -102,7 +160,7 @@ function MultiTools({ rects, ids }: { rects: Placed[]; ids: string[] }) {
 }
 
 function SingleTools({ id, editing }: { id: string; editing: boolean }) {
-  const [menu, setMenu] = useState(false);
+  const [menu, setMenu, menuRef] = usePopover();
   const c = useStore((s) => s.ws.boards[s.boardId]?.cards[id]);
   const sub = useStore((s) => (c?.type === 'board' ? s.ws.boards[c.boardId] : undefined));
   if (!c) return null;
@@ -118,7 +176,7 @@ function SingleTools({ id, editing }: { id: string; editing: boolean }) {
         onClick={() => (c.type === 'value' || c.type === 'note' ? openCard(c) : set({ editing: id }))} />
       {c.type === 'image' && <Btn icon={Frame} label={c.frameless ? 'Show frame' : 'Remove frame'} active={!c.frameless} onClick={() => patch(id, { frameless: !c.frameless }, 'Toggled frame')} />}
       {c.type === 'board' && sub && (
-        <div className="relative">
+        <div className="relative" ref={menuRef}>
           <button className="icon-btn !w-auto px-2 text-[13px]" aria-expanded={menu} onClick={() => setMenu(!menu)}>Icon</button>
           {menu && (
             <div className="panel absolute left-1/2 top-full z-10 mt-2 grid w-[236px] -translate-x-1/2 grid-cols-6 gap-1 p-2">
@@ -127,7 +185,7 @@ function SingleTools({ id, editing }: { id: string; editing: boolean }) {
           )}
         </div>
       )}
-      {c.type !== 'image' && <><Sep />{c.type === 'board' ? <Swatches kind="solid" value={sub?.color} onPick={(color) => setBoard({ color })} /> : <Swatches kind="tint" value={c.color ?? 'white'} onPick={(color) => patch(id, { color: color === 'white' ? (null as never) : color }, 'Changed colour')} />}</>}
+      {c.type !== 'image' && <><Sep />{c.type === 'board' ? <ColorDrop kind="solid" value={sub?.color} onPick={(color) => setBoard({ color })} /> : <ColorDrop kind="tint" value={c.color ?? 'white'} onPick={(color) => patch(id, { color: color === 'white' ? (null as never) : color }, 'Changed colour')} />}</>}
       <Sep />
       <Btn icon={Copy} label="Duplicate (Ctrl+D)" onClick={() => duplicate([id])} />
       <Btn icon={Trash2} label="Delete" danger onClick={() => deleteCards([id])} />
@@ -149,7 +207,7 @@ function ConnectorTools({ k }: { k: Connector }) {
       <Btn icon={MoveHorizontal} label="Reverse direction" onClick={() => up({ from: k.to, to: k.from }, 'Reversed link')} />
       <button className={`icon-btn ${k.dashed ? 'is-active' : ''}`} aria-label="Dashed" title="Dashed" aria-pressed={!!k.dashed} onClick={() => up({ dashed: !k.dashed })}><svg width="16" height="16"><path d="M1 8h14" stroke="currentColor" strokeWidth="1.8" strokeDasharray="3.4 2.6" /></svg></button>
       <Btn icon={Type} label="Label" onClick={() => set({ editing: `conn:${k.id}` })} />
-      <Sep /><Swatches kind="line" value={k.color} onPick={(color) => up({ color })} /><Sep />
+      <Sep /><ColorDrop kind="line" value={k.color} label="Line colour" onPick={(color) => up({ color })} /><Sep />
       <Btn icon={Trash2} label="Delete" danger onClick={() => deleteConnector(k.id)} />
     </>
   );

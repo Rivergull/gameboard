@@ -1,5 +1,6 @@
 import { indexNames, lookupValue, type Lookup, type NameIndex, type Workspace } from '@gameboard/shared';
 import { get, setLive } from './store.ts';
+export { hideTip } from './store.ts';
 
 const cache = new WeakMap<Workspace, NameIndex>();
 export const namesOf = (ws: Workspace) => {
@@ -22,4 +23,3 @@ export function showValueTip(el: Element, l: Lookup | null, name: string): void 
   if (result.error) return setLive({ tip: { ...at, title: card.expr || result.error.code, body: result.error.message, error: true } });
   setLive({ tip: { ...at, title: formula ? card.expr : `${card.label} = ${card.expr || 'empty'}`, body: formula ? `${card.label} = ${result.display}` : undefined } });
 }
-export const hideTip = () => setLive({ tip: null });

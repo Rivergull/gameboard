@@ -1,3 +1,4 @@
+import { createContext, useContext } from 'react';
 import { create } from 'zustand';
 import {
   applyOps, computeWorkspace, describeOps, diffWorkspace, touchedCards, transact, uid,
@@ -24,10 +25,9 @@ const loadSettings = (): Settings => {
   try { return { ...defaults, ...JSON.parse(localStorage.getItem('gameboard.settings') ?? '{}') }; } catch { return defaults; }
 };
 
-interface State {
-  ready: boolean;
-  ws: Workspace;
-  results: Results;
+/** Split view has two panes, 0 and 1. Each has its own board, camera and selection. */
+export type PaneId = 0 | 1;
+interface PaneState {
   boardId: string;
   views: Record<string, View>;
   sel: string[];
@@ -37,6 +37,16 @@ interface State {
   editing: string | null;
   /** Value Box open in the formula editor, with the uncommitted expression. */
   valueEdit: { id: string; draft: string } | null;
+}
+/** The pane fields at the top level belong to the active pane; `other` holds those of the second one. */
+interface State extends PaneState {
+  pane: PaneId;
+  other: PaneState;
+  /** `left` is the pane shown on the left, `ratio` its share of the width. Null in single view. */
+  split: { ratio: number; left: PaneId } | null;
+  ready: boolean;
+  ws: Workspace;
+  results: Results;
   undo: Change[];
   redo: Change[];
   history: HistoryEntry[];
@@ -51,12 +61,50 @@ interface State {
 
 const placeholder: Workspace = { manifest: { version: 1, id: 'loading', name: '', rootBoardId: 'home', assets: {} }, boards: {} };
 
-export const useStore = create<State>(() => ({
-  ready: false, ws: placeholder, results: new Map(), boardId: 'home', views: {}, sel: [], selConn: null, connectMode: false, editing: null, valueEdit: null,
+const freshPane = (): PaneState => ({ boardId: 'home', views: {}, sel: [], selConn: null, connectMode: false, editing: null, valueEdit: null });
+const paneOf = ({ boardId, views, sel, selConn, connectMode, editing, valueEdit }: PaneState): PaneState => ({ boardId, views, sel, selConn, connectMode, editing, valueEdit });
+
+const store = create<State>(() => ({
+  ...freshPane(), pane: 0, other: freshPane(), split: null, ready: false, ws: placeholder, results: new Map(),
   undo: [], redo: [], history: [], pulses: {}, settings: loadSettings(), bridge: 'offline', trayOpen: false, historyOpen: false, modal: null, toast: null,
 }));
-export const get = useStore.getState;
-export const set = useStore.setState;
+/** Which pane a component is in. Outside the panes it is null, which means the active one. */
+export const PaneContext = createContext<PaneId | null>(null);
+let scope: PaneId | null = null;
+/** Run synchronous code against a given pane: get, set, live and all geometry then refer to it. */
+export function inPane<T>(p: PaneId | null, fn: () => T): T {
+  const before = scope;
+  scope = p;
+  try { return fn(); } finally { scope = before; }
+}
+export const currentPane = (): PaneId => scope ?? store.getState().pane;
+
+const merged = new WeakMap<State, State>();
+/** The state as one pane sees it. */
+function seenBy(s: State, p: PaneId | null): State {
+  if (p === null || p === s.pane) return s;
+  let m = merged.get(s);
+  if (!m) merged.set(s, (m = { ...s, ...s.other }));
+  return m;
+}
+export const get = (): State => seenBy(store.getState(), scope);
+export function set(p: Partial<State>): void {
+  const s = store.getState();
+  if (scope === null || scope === s.pane) return store.setState(p);
+  const mine: Record<string, unknown> = {}, shared: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(p)) (k in s.other ? mine : shared)[k] = v;
+  store.setState({ ...shared, other: { ...s.other, ...mine } });
+}
+export function useStore<T>(pick: (s: State) => T): T {
+  const p = useContext(PaneContext);
+  return store((s) => pick(seenBy(s, p)));
+}
+export const onState = store.subscribe;
+/** Make the second pane the active one. Use `activate` in panes.ts, which finishes any editing first. */
+export function swapActive(): void {
+  const s = store.getState();
+  store.setState({ ...s.other, other: paneOf(s), pane: s.pane ? 0 : 1 });
+}
 
 export interface Guide { axis: 'x' | 'y'; at: number; from: number; to: number; gap?: boolean }
 export type DropTarget =
@@ -64,6 +112,7 @@ export type DropTarget =
   | { kind: 'board'; id: string }
   | { kind: 'tray' }
   | { kind: 'trash' }
+  | { kind: 'pane'; id: PaneId }
   | null;
 /** High-frequency pointer state, kept apart so dragging re-renders only what moves. */
 interface Live {
@@ -78,9 +127,15 @@ interface Live {
   tip: { x: number; y: number; title: string; body?: string; error?: boolean } | null;
   ghost: { label: string; x: number; y: number } | null;
 }
-export const useLive = create<Live>(() => ({ drag: null, rects: {}, measured: {}, guides: [], drop: null, marquee: null, draft: null, hover: null, tip: null, ghost: null }));
-export const live = useLive.getState;
-export const setLive = useLive.setState;
+const liveStore = () => create<Live>(() => ({ drag: null, rects: {}, measured: {}, guides: [], drop: null, marquee: null, draft: null, hover: null, tip: null, ghost: null }));
+const lives = [liveStore(), liveStore()] as const;
+export const live = (): Live => lives[currentPane()].getState();
+export const setLive = (p: Partial<Live>): void => lives[currentPane()].setState(p);
+export function useLive<T>(pick: (s: Live) => T): T {
+  const p = useContext(PaneContext), active = store((s) => s.pane);
+  return lives[p ?? active](pick);
+}
+export const hideTip = () => lives.forEach((l) => { if (l.getState().tip) l.setState({ tip: null }); });
 
 export const board = () => get().ws.boards[get().boardId]!;
 export const toast = (text: string, undo = false) => set({ toast: { text, undo, at: Date.now() } });
@@ -136,20 +191,23 @@ export const outbox: { send: ((ops: Op[], label: string) => void) | null } = { s
 const affectsValues = (ops: Op[], before: Workspace) => ops.some((o) => o.t === 'conn' || o.t === 'board'
   || (o.t === 'card' && (o.v?.type === 'value' || before.boards[o.b]?.cards[o.id]?.type === 'value')));
 
-/** Swap in a new workspace, recalculating and dropping any UI state that pointed at things now gone. */
-function adopt(ws: Workspace, ops: Op[]): void {
-  const s = get();
+/** Drop whatever a pane points at that no longer exists. */
+function pruned(s: PaneState, ws: Workspace): PaneState {
   const boardId = ws.boards[s.boardId] ? s.boardId : ws.manifest.rootBoardId;
   const b = ws.boards[boardId]!;
   const sel = s.sel.filter((id) => b.cards[id]);
-  set({
-    ws, boardId, sel: sel.length === s.sel.length ? s.sel : sel,
+  return {
+    boardId, views: s.views, connectMode: s.connectMode, sel: sel.length === s.sel.length ? s.sel : sel,
     selConn: s.selConn && b.connectors[s.selConn] ? s.selConn : null,
     editing: s.editing && !s.editing.startsWith('conn:') && !b.cards[s.editing] ? null : s.editing,
     valueEdit: s.valueEdit && !b.cards[s.valueEdit.id] ? null : s.valueEdit,
-    results: affectsValues(ops, s.ws) ? computeWorkspace(ws) : s.results,
-  });
-  if (boardId !== s.boardId) location.hash = `#/board/${boardId}`;
+  };
+}
+/** Swap in a new workspace, recalculating and dropping any UI state that pointed at things now gone. */
+function adopt(ws: Workspace, ops: Op[]): void {
+  const s = store.getState(), mine = pruned(s, ws);
+  store.setState({ ...mine, other: pruned(s.other, ws), ws, results: affectsValues(ops, s.ws) ? computeWorkspace(ws) : s.results });
+  if (mine.boardId !== s.boardId) showHash(mine.boardId);
 }
 
 function commit(ws: Workspace, ops: Op[], label: string): void {
@@ -234,8 +292,8 @@ export async function replaceWorkspace(ws: Workspace): Promise<void> {
   timer = undefined;
   dirty.clear();
   dirtyManifest = false;
-  const boardId = ws.boards[get().boardId] ? get().boardId : ws.manifest.rootBoardId;
-  set({ ws, boardId, results: computeWorkspace(ws), undo: [], redo: [], sel: [], selConn: null, editing: null, valueEdit: null });
+  const s = store.getState(), reset = { sel: [], selConn: null, editing: null, valueEdit: null };
+  store.setState({ ...pruned(s, ws), ...reset, other: { ...pruned(s.other, ws), ...reset }, ws, results: computeWorkspace(ws), undo: [], redo: [] });
   if (!capture) await saveAll(ws);
 }
 export const reloadOtherTabs = () => tabs?.postMessage({ reload: true } satisfies TabMessage);
@@ -252,16 +310,24 @@ export function replaceAsChange(ws: Workspace, label: string): void {
 }
 export { describeOps };
 
+// ---------------------------------------------------------------- navigation
+const hashOf = (id: string) => `#/board/${id}`;
+/** The address follows the active pane without adding a step to the browser's Back button. */
+export const showHash = (id: string) => { if (!capture && location.hash !== hashOf(id)) history.replaceState(null, '', hashOf(id)); };
+function show(boardId: string): void {
+  setLive({ measured: {}, rects: {}, drag: null, guides: [], hover: null, tip: null, draft: null });
+  set({ boardId, sel: [], selConn: null, editing: null, valueEdit: null, connectMode: false });
+}
+/** Open a board in the active pane. */
 export function openBoard(id: string): void {
   if (!get().ws.boards[id]) return;
-  if (location.hash !== `#/board/${id}`) location.hash = `#/board/${id}`;
+  if (location.hash !== hashOf(id)) history.pushState(null, '', hashOf(id));
+  if (get().boardId !== id) show(id);
 }
 export function syncRoute(): void {
   const id = /^#\/board\/([\w-]+)/.exec(location.hash)?.[1];
   const s = get();
   const boardId = id && s.ws.boards[id] ? id : s.ws.manifest.rootBoardId;
-  if (id !== boardId) history.replaceState(null, '', `#/board/${boardId}`);
-  if (boardId === s.boardId && s.ready) return;
-  setLive({ measured: {}, rects: {}, drag: null, guides: [], hover: null, tip: null });
-  set({ boardId, sel: [], selConn: null, editing: null, valueEdit: null, connectMode: false });
+  if (id !== boardId) showHash(boardId);
+  if (boardId !== s.boardId || !s.ready) show(boardId);
 }

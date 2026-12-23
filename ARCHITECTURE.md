@@ -16,6 +16,7 @@ Researched from Milanote's help centre and the reference screenshots: light grey
 The canvas is custom: one CSS-transformed `#world` element holding real DOM cards plus one SVG layer for links. No canvas library is used.
 
 - `store.ts` holds the workspace and UI state. A second store, `useLive`, holds pointer-rate state (drag offset, guides) so dragging re-renders only what moves. A drag is committed once, on release.
+- Split view keeps the active pane's board, camera and selection at the top level of the store and the second pane's in `other`; `activate()` swaps them. Components read through `PaneContext`, and `inPane(id, fn)` points `get`, `set` and all geometry at a given pane. Cards, undo and sync are shared.
 - `geometry.ts` answers "where is this card right now", merging stored position, live drag and measured DOM size.
 - `snap.ts` and `route.ts` are pure and unit tested.
 

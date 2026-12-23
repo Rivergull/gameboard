@@ -1,11 +1,10 @@
 import { useEffect } from 'react';
 import { placeCard } from '@gameboard/shared';
-import { Canvas } from './canvas/Canvas.tsx';
 import { openCard } from './canvas/CardView.tsx';
 import { fitContent, rectOf, zoomAt } from './canvas/geometry.ts';
-import { activateTool, deleteSelection, HistoryDrawer, Modals, Overlays, Toolbar, TopBar, Tray, ZoomPill } from './panels/chrome.tsx';
-import { SelectionBar } from './panels/SelectionBar.tsx';
-import { ValueEditor } from './panels/ValueEditor.tsx';
+import { activateTool, deleteSelection, HistoryDrawer, Modals, Overlays, Toolbar, TopBar } from './panels/chrome.tsx';
+import { Panes } from './panels/Panes.tsx';
+import { toggleSplit } from './panes.ts';
 import { duplicate } from './clipboard.ts';
 import { board, get, mutate, redo, set, setSettings, undo, useStore } from './store.ts';
 import type { Tool } from './canvas/interact.ts';
@@ -31,7 +30,8 @@ function onKey(e: KeyboardEvent): void {
     else if (k === '-') run(() => zoomAt((s.views[s.boardId]?.z ?? 1) / 1.2));
     return;
   }
-  if (e.altKey) return;
+  // The physical key, because Option+S types a letter on a Mac.
+  if (e.altKey) { if (e.code === 'KeyS' && !e.repeat) run(toggleSplit); return; }
   if (e.key === 'Escape') return set({ sel: [], selConn: null, connectMode: false, valueEdit: null });
   if (e.key === 'Delete' || e.key === 'Backspace') return run(deleteSelection);
   if (e.key === 'Enter' && s.sel.length === 1 && !(e.target as Element).closest?.('button')) return run(() => { const c = board().cards[s.sel[0]!]; if (c) { if (c.type === 'column' || c.type === 'checklist') set({ editing: c.id }); else openCard(c); } });
@@ -66,8 +66,8 @@ export function App() {
   if (!ready) return null;
   return (
     <div className="fixed inset-0 overflow-hidden bg-canvas text-ink">
-      <Canvas />
-      <Toolbar /><ZoomPill /><Tray /><SelectionBar /><ValueEditor /><HistoryDrawer /><TopBar /><Overlays /><Modals />
+      <Panes />
+      <Toolbar /><HistoryDrawer /><TopBar /><Overlays /><Modals />
     </div>
   );
 }

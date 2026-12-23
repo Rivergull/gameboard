@@ -1,8 +1,8 @@
-import { memo, useEffect, useRef } from 'react';
+import { memo, useContext, useEffect, useRef } from 'react';
 import { lineage, parseCached, type Card } from '@gameboard/shared';
 import { BoardBody, ChecklistBody, ColumnBody, ImageBody, openBoardCard, ValueBody } from '../cards/bodies.tsx';
 import { Note } from '../cards/Note.tsx';
-import { get, live, set, setLive, useLive, useStore } from '../store.ts';
+import { get, inPane, live, PaneContext, set, setLive, useLive, useStore } from '../store.ts';
 import { findValue, hideTip, showValueTip } from '../values.ts';
 import { measure, sizes } from './geometry.ts';
 import { startCardDrag, startResize, type Handle } from './interact.ts';
@@ -19,11 +19,12 @@ export function openCard(card: Card): void {
 export const CardView = memo(function CardView({ card, child = false, tray = false }: { card: Card; child?: boolean; tray?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const { id } = card;
+  const pane = useContext(PaneContext);
   const selected = useStore((s) => s.sel.includes(id));
   const alone = useStore((s) => s.sel.length === 1 && s.sel[0] === id && !s.valueEdit);
   const editing = useStore((s) => s.editing === id);
   const pulse = useStore((s) => s.pulses[id]);
-  const picking = useStore((s) => card.type === 'value' && !!s.valueEdit && s.valueEdit.id !== id && s.valueEdit.draft.trimStart().startsWith('='));
+  const picking = useStore((s) => { const v = s.valueEdit ?? s.other.valueEdit ?? null; return card.type === 'value' && !!v && v.id !== id && v.draft.trimStart().startsWith('='); });
   const drag = useLive((s) => (s.drag?.ids.has(id) ? s.drag : null));
   const rect = useLive((s) => s.rects[id]);
   const holdsDrag = useLive((s) => card.type === 'column' && !!s.drag && !s.drag.ids.has(id) && [...s.drag.ids].some((x) => get().ws.boards[get().boardId]?.cards[x]?.columnId === id));
@@ -58,11 +59,11 @@ export const CardView = memo(function CardView({ card, child = false, tray = fal
       onDoubleClick={(e) => { e.stopPropagation(); if (!get().valueEdit) openCard(card); }}
       onPointerOver={(e) => {
         e.stopPropagation();
-        if (tray || live().drag || live().hover === id) return;
-        setLive({ hover: id });
-        if (card.type === 'value') showValueTip(e.currentTarget, findValue(get().boardId, card.key), card.key);
+        if (tray || inPane(pane, () => live().drag || live().hover === id)) return;
+        inPane(pane, () => setLive({ hover: id }));
+        if (card.type === 'value') showValueTip(e.currentTarget, findValue(inPane(pane, get).boardId, card.key), card.key);
       }}
-      onPointerLeave={() => { if (live().hover === id) setLive({ hover: null }); if (card.type === 'value') hideTip(); }}>
+      onPointerLeave={() => { inPane(pane, () => { if (live().hover === id) setLive({ hover: null }); }); if (card.type === 'value') hideTip(); }}>
       {card.type === 'note' ? <Note card={card} editing={editing} />
         : card.type === 'image' ? <ImageBody card={card} editing={editing} selected={alone} />
         : card.type === 'board' ? <BoardBody card={card} editing={editing} />
@@ -95,9 +96,11 @@ function useRelation(card: Card): 'up' | 'down' | null {
     return l.up.has(card.id) && !s.valueEdit ? 'up' : l.down.has(card.id) ? 'down' : null;
   });
 }
-let memo1: { results: unknown; id: string; value: ReturnType<typeof lineage> } | null = null;
+let memo1: { results: unknown; by: Map<string, ReturnType<typeof lineage>> } | null = null;
 export function lineageOf(id: string) {
   const { results } = get();
-  if (memo1?.results !== results || memo1.id !== id) memo1 = { results, id, value: lineage(results, id) };
-  return memo1.value;
+  if (memo1?.results !== results) memo1 = { results, by: new Map() };
+  let l = memo1.by.get(id);
+  if (!l) memo1.by.set(id, (l = lineage(results, id)));
+  return l;
 }

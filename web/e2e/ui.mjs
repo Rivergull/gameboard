@@ -302,6 +302,117 @@ await step('wheel zooms at the cursor, space-drag pans, G toggles the grid, dark
   await p.getByRole('button', { name: 'Dark mode' }).click(); await p.waitForTimeout(100); await shot(p, '9-dark');
   await p.getByRole('button', { name: 'Light mode' }).click(); await p.keyboard.press('g');
 });
+console.log('Colour droplet and split view');
+const swatches = (q) => q.getByTestId('color-menu').getByRole('menuitemradio');
+const inWindow = async (l) => { const b = await l.boundingBox(); return b.x >= 0 && b.y >= 0 && b.x + b.width <= 1440 && b.y + b.height <= 900; };
+const w = await open('split');
+await step('the droplet shows the colour, opens the palette, applies and closes', async () => {
+  await card(w, 'n_live').click();
+  const drop = w.getByTestId('color-drop'), fill = () => drop.locator('svg').getAttribute('fill');
+  assert.equal(await drop.count(), 1); assert.equal(await fill(), 'var(--tint-yellow)'); assert.equal(await swatches(w).count(), 0);
+  await shot(w, '20-drop-closed');
+  await drop.click(); assert.equal(await swatches(w).count(), 11);
+  assert.equal(await w.getByTestId('color-menu').locator('[aria-checked=true]').getAttribute('aria-label'), 'yellow');
+  assert.ok(await inWindow(w.getByTestId('color-menu'))); await w.waitForTimeout(80); await shot(w, '21-drop-open');
+  await w.keyboard.press('Escape'); assert.equal(await swatches(w).count(), 0); assert.equal(await drop.count(), 1);
+  await drop.click(); await w.getByRole('menuitemradio', { name: 'teal' }).click();
+  assert.equal(await swatches(w).count(), 0); assert.equal(await fill(), 'var(--tint-teal)');
+  assert.equal((await saved(w)).home.cards.n_live.color, 'teal');
+  await drop.click(); await w.mouse.click(EMPTY.x, EMPTY.y); assert.equal(await swatches(w).count(), 0);
+  // Near the top the toolbar sits under the card, and the palette opens away from it.
+  await card(w, 'n_intro').click(); await drop.click(); assert.ok(await inWindow(w.getByTestId('color-menu')));
+  assert.ok((await w.getByTestId('color-menu').boundingBox()).y > (await drop.boundingBox()).y); await w.waitForTimeout(80); await shot(w, '22-drop-below');
+  await w.keyboard.press('Escape');
+});
+await step('the droplet colours a whole selection, boards included, as one undo step', async () => {
+  await w.mouse.click(EMPTY.x, EMPTY.y);
+  for (const id of ['v_base', 'v_mult', 't_up', 'i_virus']) await card(w, id).click(CTRL);
+  await w.getByTestId('color-drop').click(); await w.waitForTimeout(80); await shot(w, '23-drop-multi');
+  await w.getByRole('menuitemradio', { name: 'pink' }).click();
+  let d = await saved(w); assert.deepEqual([d.home.cards.v_base.color, d.home.cards.v_mult.color, d.upgrades.color], ['pink', 'pink', 'pink']);
+  await w.keyboard.press('Control+z');
+  d = await saved(w); assert.equal(d.home.cards.v_base.color, undefined); assert.equal(d.upgrades.color, 'lime');
+  await w.mouse.click(EMPTY.x, EMPTY.y);
+});
+const pane = (n) => w.locator(`[data-pane="${n}"]`), at = (n, id) => pane(n).locator(`.world [data-card-id="${id}"]`), val = (n, id) => at(n, id).getByTestId('value').innerText();
+const cam = (n) => pane(n).locator('.world').evaluate((e) => e.style.transform), activePane = () => w.locator('[data-active=true]').getAttribute('data-pane');
+const pick = async (n, title) => { await pane(n).getByTestId('board-picker').click(); await pane(n).getByRole('menuitemradio', { name: title }).click(); await w.waitForTimeout(120); };
+const keyOf = async (key) => Object.values((await saved(w)).upgrades.cards).find((c) => c.key === key).id;
+const rate = await keyOf('learning_rate'), need = await keyOf('learning_needed');
+await step('Alt+S opens two boards side by side, each with its own camera', async () => {
+  await w.keyboard.press('Alt+s'); await w.waitForTimeout(200);
+  assert.equal(await w.locator('[data-pane]').count(), 2);
+  await at(0, 'v_final').waitFor(); await at(1, 'v_time').waitFor();
+  await shot(w, '24-split');
+  const [a, b] = [await cam(0), await cam(1)], r = await pane(1).boundingBox();
+  await w.mouse.move(r.x + 300, 600); await w.mouse.wheel(0, -240); await w.waitForTimeout(60);
+  assert.equal(await cam(0), a); assert.notEqual(await cam(1), b); assert.equal(await activePane(), '0');
+  await w.keyboard.press('z'); assert.notEqual(await cam(1), b);
+  await w.mouse.click(r.x + 300, 780); assert.equal(await activePane(), '1'); assert.match(w.url(), /upgrades$/);
+  await w.keyboard.press('z'); assert.equal(await cam(1), b); assert.equal(await cam(0), a);
+});
+await step('formulas and notes update across panes; clicking a box in the other pane inserts it', async () => {
+  await at(1, rate).dblclick(); await w.locator('#expr').fill('20'); await shot(w, '25-split-formula'); await w.keyboard.press('Enter');
+  assert.equal(await val(1, 'v_time'), '8.3 sec'); assert.match(await at(0, 'n_live').innerText(), /8\.3 sec/);
+  await w.keyboard.press('Control+z'); assert.match(await at(0, 'n_live').innerText(), /16\.7 sec/);
+  await at(0, 'v_base').dblclick(); await w.locator('#expr').fill('='); await at(1, need).click();
+  assert.equal(await w.locator('#expr').inputValue(), '=upgrades.learning_needed'); assert.equal(await activePane(), '0');
+  await w.keyboard.press('Enter'); assert.equal(await val(0, 'v_final'), '260 DMG'); await w.keyboard.press('Control+z');
+});
+await step('moving to the other pane saves the note or formula being edited', async () => {
+  await at(0, 'n_intro').dblclick(); await w.keyboard.type(' Extra.'); await at(1, 'v_time').click();
+  assert.equal(await w.locator('.world textarea').count(), 0); assert.match((await saved(w)).home.cards.n_intro.text, /Extra\.$/);
+  await w.keyboard.press('Control+z');
+  await at(0, 'v_base').dblclick(); await w.locator('#expr').fill('60'); await at(1, 'v_time').click();
+  assert.equal(await val(0, 'v_final'), '78 DMG'); await w.keyboard.press('Control+z');
+});
+await step('selection, copy and paste, linking and Delete follow the active pane', async () => {
+  await at(0, 'v_base').click(); await at(0, 'v_mult').click(CTRL); await at(1, 'v_time').click();
+  assert.equal(await pane(0).locator('.is-selected').count(), 2); assert.equal(await pane(1).locator('.is-selected').count(), 1);
+  await at(0, 'v_base').click(); await at(0, 'v_mult').click(CTRL); await at(0, 'v_mult').click(CTRL); await at(0, 'v_mult').click(CTRL); await w.keyboard.press('Control+c');
+  const n = Object.keys((await saved(w)).upgrades.cards).length, r = await pane(1).boundingBox();
+  await w.mouse.click(r.x + 300, 780); await w.keyboard.press('Control+v');
+  let u = (await saved(w)).upgrades; assert.equal(Object.keys(u.cards).length, n + 2);
+  const k = Object.keys(u.connectors).length; await w.keyboard.press('l'); u = (await saved(w)).upgrades; assert.equal(Object.keys(u.connectors).length, k + 1);
+  await w.keyboard.press('Delete'); assert.equal(Object.keys((await saved(w)).upgrades.cards).length, n); assert.ok((await saved(w)).home.cards.v_base);
+});
+await step('dragging a card into the other pane moves it to that board', async () => {
+  const from = await mid(at(0, 'i_macro')), r = await pane(1).boundingBox();
+  await w.mouse.move(from.x, from.y); await w.mouse.down(); await w.mouse.move(from.x + 40, from.y, { steps: 3 }); await w.mouse.move(r.x + 380, 740, { steps: 5 }); await shot(w, '26-split-drag'); await w.mouse.up();
+  const d = await saved(w); assert.equal(d.home.cards.i_macro, undefined); assert.ok(d.upgrades.cards.i_macro && !d.upgrades.cards.i_macro.unsorted);
+  const c = await mid(at(1, 'i_macro')); assert.ok(Math.abs(c.x - r.x - 380) < 15 && Math.abs(c.y - 740) < 15, JSON.stringify(c)); assert.equal(await activePane(), '1');
+  await w.keyboard.press('Control+z');
+});
+await step('the same board in both panes stays in step with separate selections', async () => {
+  await pick(1, 'Game Design'); await at(1, 'v_final').waitFor();
+  await at(0, 'v_mult').click(); const v = await cam(1), place = (n) => at(n, 'v_mult').evaluate((e) => e.style.transform), old = await place(1);
+  await w.keyboard.press('Shift+ArrowDown');
+  assert.notEqual(await place(1), old); assert.equal(await place(1), await place(0));
+  assert.equal(await cam(1), v); assert.equal(await pane(1).locator('.is-selected').count(), 0);
+  await w.keyboard.press('Control+z'); await pick(1, 'Upgrades');
+});
+await step('divider drags, clamps and resets; swap, reload and close', async () => {
+  const width = async () => Math.round((await pane(0).boundingBox()).width), d = w.getByTestId('divider');
+  assert.equal(await width(), 720);
+  await drag(w, await mid(d), { x: 900, y: 500 }); assert.equal(await width(), 900);
+  await drag(w, await mid(d), { x: 60, y: 500 }); assert.equal(await width(), 360);
+  await w.mouse.click(200, 820); await w.keyboard.press('z');
+  await at(0, 'v_base').click(); await at(0, 'v_mult').click(CTRL); await w.waitForTimeout(60); assert.ok(await inWindow(w.getByTestId('selection-bar'))); await shot(w, '27-split-narrow');
+  await d.dblclick(); assert.equal(await width(), 720);
+  await pane(0).getByRole('button', { name: 'Swap panes' }).click(); assert.equal((await pane(0).boundingBox()).x, 720);
+  await w.waitForTimeout(120); assert.ok((await at(1, need).boundingBox()).x > 84);
+  for (const x of await pane(1).locator('.world > .card').all()) assert.ok((await x.boundingBox()).x >= 84, 'card under the toolbar');
+  await at(0, 'v_final').click(); await w.waitForTimeout(60); await shot(w, '28-split-swapped');
+  await w.waitForTimeout(300); await w.reload(); await w.waitForSelector('[data-pane="1"] [data-card-id]');
+  const right = w.locator('[data-pane]').filter({ has: w.locator('[data-card-id="v_final"]') }); assert.equal((await right.boundingBox()).x, 720);
+  await right.getByRole('button', { name: 'Close pane' }).click(); await w.waitForTimeout(150);
+  assert.equal(await w.locator('[data-pane]').count(), 1); assert.match(w.url(), /upgrades$/); await shot(w, '29-closed');
+  await w.getByRole('button', { name: 'Split view' }).click(); await w.waitForTimeout(150); await w.getByRole('button', { name: 'Dark mode' }).click();
+  await w.locator('[data-active=true] [data-card-id="v_time"]').click(); await w.getByTestId('color-drop').click(); await w.waitForTimeout(150); await shot(w, '30-split-dark');
+  await w.keyboard.press('Escape'); await w.locator('[data-active=true]').getByTestId('board-picker').click(); await shot(w, '31-picker');
+});
+await w.context().close();
+
 let zip;
 await step('backup saves, PNG exports, and data survives a reload', async () => {
   const dl = async (name) => { await p.getByRole('button', { name: 'Backup' }).click(); const [d] = await Promise.all([p.waitForEvent('download'), p.getByRole('menuitem', { name }).click()]); return d; };
@@ -353,6 +464,16 @@ await step('AI edits appear live with a pulse, in history, and revert with one c
   await p.locator('li').filter({ hasText: 'Raised base damage' }).getByRole('button', { name: 'Revert' }).click();
   await q.waitForFunction(() => document.querySelector('[data-card-id="v_final"] [data-testid=value]').textContent === '65 DMG');
   await p.getByRole('button', { name: 'Close history' }).click();
+});
+await step('split view follows AI edits in both panes; capture mode stays single', async () => {
+  await q.keyboard.press('Alt+s'); await q.waitForSelector('[data-pane="1"] [data-card-id="v_time"]');
+  const k = Object.values((await remote()).boards.upgrades.cards).find((c) => c.key === 'learning_rate');
+  await ai([{ t: 'card', b: 'upgrades', id: k.id, v: { ...k, expr: '20' } }], 'Faster learning');
+  await q.waitForFunction(() => ['0', '1'].every((n) => /8\.3 sec/.test(document.querySelector(`[data-pane="${n}"]`).innerText)));
+  await ai([{ t: 'card', b: 'upgrades', id: k.id, v: k }], 'Back');
+  const c = await q.context().newPage(); await c.goto(`${bridgeUrl}/?capture=1&board=home`); await c.waitForFunction(() => window.__capture);
+  assert.equal(await c.locator('.viewport').count(), 1); assert.equal(await c.locator('[data-pane]').count(), 0); assert.equal(await c.evaluate(() => window.__capture.error), undefined); await c.close();
+  await q.getByRole('button', { name: 'Split view' }).click();
 });
 await step('two tabs and an AI editing at once all converge', async () => {
   const w = await remote();

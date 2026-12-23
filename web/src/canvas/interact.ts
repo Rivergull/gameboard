@@ -2,7 +2,7 @@ import {
   columnChildren, descendants, intoColumn, moveToBoard, placeCard, placedCards, putCard, putConnector, removeCards, unionRect, withChildren,
   createBoard, linkBetween, linkCards, type CardInput, type Endpoint, type Rect, type Side,
 } from '@gameboard/shared';
-import { board, get, live, mutate, set, setLive, toast, type DropTarget } from '../store.ts';
+import { board, currentPane, get, inPane, live, mutate, set, setLive, showHash, swapActive, toast, type DropTarget, type PaneId } from '../store.ts';
 import { rectOf, setView, toWorld, view, viewportEl } from './geometry.ts';
 import { anchor } from './route.ts';
 import { alignmentGuides, snapEdge, snapMove } from './snap.ts';
@@ -14,12 +14,17 @@ export const GRID = 20;
 const SNAP_PX = 6;
 
 /** Installed by the formula editor: insert a clicked box's key, or commit. */
-export const formulaHooks: { insert: ((id: string) => void) | null; commit: (() => void) | null } = { insert: null, commit: null };
+export const formulaHooks: { insert: ((id: string, boardId?: string) => void) | null; commit: (() => void) | null } = { insert: null, commit: null };
+
+let tracking = 0;
+/** True while a drag is under way. Panes must not change hands in the middle of one. */
+export const isTracking = () => tracking > 0;
 
 /** Follow one pointer until release. `move` starts after a small threshold so clicks stay clicks. */
 function track(e: Ptr, h: { start?: () => void; move: (ev: PointerEvent) => void; end: (ev: PointerEvent | null, moved: boolean) => void }, threshold = 3): void {
   const { clientX, clientY, pointerId } = e;
   let moved = threshold === 0;
+  tracking++;
   if (moved) h.start?.();
   const move = (ev: PointerEvent) => {
     if (ev.pointerId !== pointerId) return;
@@ -28,6 +33,7 @@ function track(e: Ptr, h: { start?: () => void; move: (ev: PointerEvent) => void
     h.move(ev);
   };
   const finish = (ev: PointerEvent | null) => {
+    tracking--;
     removeEventListener('pointermove', move);
     removeEventListener('pointerup', up);
     removeEventListener('pointercancel', cancel);
@@ -72,6 +78,8 @@ export function startMarquee(e: Ptr): void {
 export function dropAt(x: number, y: number, moving: Set<string>, types: Set<string>): DropTarget {
   const b = board();
   for (const el of document.elementsFromPoint(x, y)) {
+    const over = el.closest<HTMLElement>('[data-pane]')?.dataset.pane;
+    if (over && Number(over) !== currentPane()) return { kind: 'pane', id: Number(over) as PaneId };
     const own = el.closest<HTMLElement>('[data-card-id]')?.dataset.cardId;
     if (own && moving.has(own)) continue;
     const t = el.closest<HTMLElement>('[data-drop]');
@@ -133,6 +141,7 @@ export function startCardDrag(e: React.PointerEvent, id: string): void {
       const drop = dropAt(ev.clientX, ev.clientY, ids, types);
       if (!sameDrop(drop, live().drop)) setLive({ drop });
       if (fromTray) return setLive({ ghost: { ...live().ghost!, x: ev.clientX, y: ev.clientY } });
+      setLive({ ghost: drop?.kind === 'pane' ? { label: ids.size > 1 ? `Move ${ids.size} cards here` : 'Move here', x: ev.clientX, y: ev.clientY } : null });
       const p = toWorld(ev.clientX, ev.clientY);
       let dx = p.x - grab.x, dy = p.y - grab.y, guides = live().guides;
       if (ev.shiftKey && !e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
@@ -161,6 +170,7 @@ export function startCardDrag(e: React.PointerEvent, id: string): void {
       const list = [...ids], here = get().boardId, n = list.length > 1 ? `${list.length} cards` : 'card';
       if (drop?.kind === 'trash') return deleteCards(list);
       if (drop?.kind === 'board') return sendToBoard(list, drop.id);
+      if (drop?.kind === 'pane') return dropInPane(drop.id, list, landed, ev);
       if (drop?.kind === 'column') return mutate(`Moved ${n} into column`, (d) => intoColumn(d, here, list, drop.id, drop.index));
       if (drop?.kind === 'tray') {
         if (!fromTray) mutate(`Moved ${n} to Unsorted`, (d) => list.forEach((x) => { const c = d.boards[here]!.cards[x]!; placeCard(d.boards[here]!, x, c.x, c.y); c.unsorted = true; }));
@@ -185,6 +195,27 @@ export function startCardDrag(e: React.PointerEvent, id: string): void {
       });
     },
   });
+}
+
+/** Drop cards into the other pane, under the pointer: a move to that board, or just a new spot when both panes show the same one. */
+function dropInPane(p: PaneId, ids: string[], landed: Record<string, Rect | null>, ev: PointerEvent): void {
+  const here = get().boardId, from = toWorld(ev.clientX, ev.clientY);
+  const { target, to } = inPane(p, () => ({ target: get().boardId, to: toWorld(ev.clientX, ev.clientY) }));
+  let refused: string[] = [];
+  mutate(`Moved ${ids.length > 1 ? `${ids.length} cards` : 'card'}${target === here ? '' : ` to ${get().ws.boards[target]!.title}`}`, (d) => {
+    if (target !== here) refused = moveToBoard(d, here, target, ids, { dx: 0, dy: 0 });
+    ids.filter((x) => !refused.includes(x)).forEach((x, i) => {
+      const c = d.boards[target]!.cards[x], r = landed[x];
+      if (c) placeCard(d.boards[target]!, x, to.x + (r ? r.x - from.x : i * 24 - c.w / 2), to.y + (r ? r.y - from.y : i * 24 - 20));
+    });
+  });
+  if (refused.length) toast('A board cannot be moved inside itself.');
+  const moved = ids.filter((x) => !refused.includes(x));
+  if (!moved.length) return;
+  set({ sel: refused });
+  swapActive();
+  showHash(get().boardId);
+  set({ sel: moved, selConn: null });
 }
 
 export function sendToBoard(ids: string[], target: string): void {
@@ -254,7 +285,8 @@ export function startResize(e: React.PointerEvent, id: string, handle: Handle): 
 }
 
 const cardUnder = (x: number, y: number) => {
-  for (const el of document.elementsFromPoint(x, y)) { const id = el.closest<HTMLElement>('#world [data-card-id]')?.dataset.cardId; if (id) return id; }
+  const vp = viewportEl();
+  for (const el of document.elementsFromPoint(x, y)) { const id = vp?.contains(el) && el.closest<HTMLElement>('[data-card-id]')?.dataset.cardId; if (id) return id; }
   return null;
 };
 /** Attach to a card; landing on the middle of an edge pins that side. */

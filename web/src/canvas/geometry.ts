@@ -1,9 +1,21 @@
 import { cardRect, estimateHeight, placedCards, unionRect, type Connector, type Endpoint, type Rect } from '@gameboard/shared';
-import { board, get, live, set, setLive, type View } from '../store.ts';
+import { board, currentPane, get, inPane, live, set, setLive, type PaneId, type View } from '../store.ts';
 import { route, type End, type Route } from './route.ts';
 
 export const MIN_ZOOM = 0.15, MAX_ZOOM = 3;
-export const viewportEl = () => document.getElementById('viewport');
+export const viewportEl = () => document.querySelector<HTMLElement>(`[data-viewport="${currentPane()}"]`);
+/** Room taken by the top bar and the left toolbar inside this pane's viewport, for anything floating over it. */
+export function insets(): { left: number; top: number } {
+  const { split } = get();
+  return split ? { left: split.left === currentPane() ? 84 : 8, top: 8 } : { left: 84, top: 64 };
+}
+/** Left edge for a floating panel of width w centred on cx. If the pane is too narrow it may spill over the other pane, never off the screen. */
+export function floatX(cx: number, w: number, vp: HTMLElement): number {
+  const lo = insets().left, hi = vp.clientWidth - w - 12;
+  if (hi >= lo) return Math.min(hi, Math.max(lo, cx - w / 2));
+  const { split } = get();
+  return split && split.left !== currentPane() ? hi : lo;
+}
 export const view = (): View => get().views[get().boardId] ?? { x: 0, y: 0, z: 1 };
 export const setView = (v: View) => set({ views: { ...get().views, [get().boardId]: v } });
 
@@ -64,13 +76,22 @@ export function fitContent(maxZoom = 1): void {
   if (!el) return;
   const W = el.clientWidth, H = el.clientHeight;
   if (!r) return setView({ x: W / 2, y: H / 2, z: 1 });
-  const left = 100, right = 40, top = 80, bottom = 80;
+  const { split } = get(), wide = !split || split.left === currentPane();
+  const left = wide ? 100 : 40, right = 40, top = split ? 40 : 80, bottom = 80;
   const z = Math.min(maxZoom, MAX_ZOOM, Math.max(MIN_ZOOM, Math.min((W - left - right) / r.w, (H - top - bottom) / r.h)));
   setView({ x: left + (W - left - right - r.w * z) / 2 - r.x * z, y: top + (H - top - bottom - r.h * z) / 2 - r.y * z, z });
 }
 
 /** Read real sizes from the DOM. Column children also record their offset inside the column. */
 export function measure(els: Iterable<Element>): void {
+  const by = new Map<PaneId | null, Element[]>();
+  for (const el of els) {
+    const v = el.closest<HTMLElement>('[data-viewport]'), p = v ? (Number(v.dataset.viewport) as PaneId) : null;
+    by.set(p, [...(by.get(p) ?? []), el]);
+  }
+  for (const [p, list] of by) inPane(p, () => measureHere(list));
+}
+function measureHere(els: Element[]): void {
   const prev = live().measured;
   let next: typeof prev | null = null;
   const read = (el: HTMLElement) => {

@@ -1,7 +1,7 @@
-import { useEffect, useRef } from 'react';
+import { useContext, useEffect, useRef } from 'react';
 import { placedCards } from '@gameboard/shared';
 import { addImages } from '../assets.ts';
-import { get, set, setLive, useLive, useStore } from '../store.ts';
+import { get, inPane, PaneContext, set, setLive, useLive, useStore } from '../store.ts';
 import { CardView } from './CardView.tsx';
 import { Connectors } from './Connectors.tsx';
 import { fitContent, setView, toWorld, view, zoomAt } from './geometry.ts';
@@ -35,6 +35,8 @@ function swallowClick(): void {
 
 export function Canvas() {
   const ref = useRef<HTMLDivElement>(null);
+  const pane = useContext(PaneContext) ?? 0;
+  const first = useStore((s) => !s.split || s.split.left === pane);
   const boardId = useStore((s) => s.boardId);
   const b = useStore((s) => s.ws.boards[boardId]);
   const v = useStore((s) => s.views[boardId]);
@@ -43,11 +45,11 @@ export function Canvas() {
   const guides = useLive((s) => s.guides);
   const marquee = useLive((s) => s.marquee);
 
-  useEffect(() => { if (!get().views[boardId]) requestAnimationFrame(() => fitContent()); }, [boardId]);
+  useEffect(() => { if (!inPane(pane, get).views[boardId]) requestAnimationFrame(() => inPane(pane, () => fitContent())); }, [boardId, pane]);
 
   useEffect(() => {
     const el = ref.current!;
-    const wheel = (e: WheelEvent) => {
+    const wheel = (e: WheelEvent) => inPane(pane, () => {
       if ((e.target as Element).closest('[data-scroll]')) return;
       e.preventDefault();
       const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.clientHeight : 1, w = view();
@@ -56,14 +58,14 @@ export function Canvas() {
         zoomAt(w.z * Math.exp(-step * (e.ctrlKey && Math.abs(e.deltaY) < 40 ? 0.01 : 0.003)), e.clientX, e.clientY);
       } else if (e.shiftKey && !e.deltaX) setView({ ...w, x: w.x - e.deltaY * unit });
       else setView({ ...w, x: w.x - e.deltaX * unit, y: w.y - e.deltaY * unit });
-    };
+    });
     el.addEventListener('wheel', wheel, { passive: false });
 
     // Two-finger pan and pinch on touch screens.
     const touches = new Map<number, { x: number; y: number }>();
     const mid = () => { const [a, c] = [...touches.values()] as [{ x: number; y: number }, { x: number; y: number }]; return { x: (a.x + c.x) / 2, y: (a.y + c.y) / 2, d: Math.hypot(a.x - c.x, a.y - c.y) }; };
     const down = (e: PointerEvent) => { if (e.pointerType === 'touch') { touches.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (touches.size === 2) { e.stopPropagation(); dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); } } };
-    const move = (e: PointerEvent) => {
+    const move = (e: PointerEvent) => inPane(pane, () => {
       if (!touches.has(e.pointerId)) return;
       if (touches.size !== 2) { touches.set(e.pointerId, { x: e.clientX, y: e.clientY }); return; }
       const p = mid();
@@ -71,7 +73,7 @@ export function Canvas() {
       const q = mid(), w = view();
       setView({ ...w, x: w.x + q.x - p.x, y: w.y + q.y - p.y });
       if (p.d) zoomAt(view().z * (q.d / p.d), q.x, q.y);
-    };
+    });
     const up = (e: PointerEvent) => touches.delete(e.pointerId);
     el.addEventListener('pointerdown', down, true);
     addEventListener('pointermove', move);
@@ -84,18 +86,18 @@ export function Canvas() {
       removeEventListener('pointerup', up);
       removeEventListener('pointercancel', up);
     };
-  }, []);
+  }, [pane]);
 
   useEffect(() => {
     if (!connecting) return;
     addEventListener('pointermove', moveDraft);
-    return () => { removeEventListener('pointermove', moveDraft); setLive({ draft: null }); };
-  }, [connecting]);
+    return () => { removeEventListener('pointermove', moveDraft); inPane(pane, () => setLive({ draft: null })); };
+  }, [connecting, pane]);
 
   if (!b) return null;
   const z = v?.z ?? 1, dot = GRID * z * (z < 0.5 ? 4 : 1);
   return (
-    <div ref={ref} id="viewport" data-testid="canvas" className={`absolute inset-0 touch-none overflow-hidden bg-canvas ${connecting ? 'connecting' : ''}`}
+    <div ref={ref} id={first ? 'viewport' : 'viewport-2'} data-viewport={pane} data-testid="canvas" className={`viewport absolute inset-0 touch-none overflow-hidden bg-canvas ${connecting ? 'connecting' : ''}`}
       style={grid ? { backgroundImage: 'radial-gradient(var(--grid-dot) 1px, transparent 1px)', backgroundSize: `${dot}px ${dot}px`, backgroundPosition: `${(v?.x ?? 0) - dot / 2}px ${(v?.y ?? 0) - dot / 2}px` } : undefined}
       onPointerDownCapture={(e) => {
         if (e.button === 1 || (e.button === 0 && document.body.classList.contains('space'))) { e.preventDefault(); e.stopPropagation(); startPan(e); return; }
@@ -112,10 +114,10 @@ export function Canvas() {
         if (get().connectMode) return setLive({ draft: null });
         startMarquee(e);
       }}
-      onDoubleClick={(e) => { if (e.target === e.currentTarget || (e.target as Element).id === 'world') createAt('note', toWorld(e.clientX, e.clientY)); }}
+      onDoubleClick={(e) => { if (e.target === e.currentTarget || (e.target as Element).classList.contains('world')) createAt('note', toWorld(e.clientX, e.clientY)); }}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => { e.preventDefault(); if (e.dataTransfer.files.length) void addImages(e.dataTransfer.files, toWorld(e.clientX, e.clientY)); }}>
-      <div id="world" className="absolute left-0 top-0 h-0 w-0 origin-top-left" style={{ transform: `translate(${v?.x ?? 0}px, ${v?.y ?? 0}px) scale(${z})`, ['--iz' as string]: 1 / z, visibility: v ? undefined : 'hidden' }}>
+      <div id={first ? 'world' : 'world-2'} className="world absolute left-0 top-0 h-0 w-0 origin-top-left" style={{ transform: `translate(${v?.x ?? 0}px, ${v?.y ?? 0}px) scale(${z})`, ['--iz' as string]: 1 / z, visibility: v ? undefined : 'hidden' }}>
         {/* Columns sit at z 0 and links at z 0 after them, so links cross columns but tuck under cards. */}
         {placedCards(b).filter((c) => c.type === 'column').map((c) => <CardView key={c.id} card={c} />)}
         <Connectors />

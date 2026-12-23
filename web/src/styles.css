@@ -62,6 +62,9 @@
   .pill { border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; font-size: 12px; line-height: 17px; color: var(--ink-2); }
   .pill:hover { background: var(--hover); }
   .pill-up { border-color: color-mix(in srgb, var(--up) 45%, transparent); color: var(--up); }
+  .swatch { width: 24px; height: 24px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--ink) 24%, transparent); transition: transform .1s; }
+  .swatch:hover { transform: scale(1.15); }
+  .swatch[aria-checked=true] { border-color: var(--ink); box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--ink); }
   .link { color: var(--accent); } .link:hover { text-decoration: underline; }
   .input { display: block; width: 100%; min-width: 0; height: 32px; padding: 0 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--canvas); color: var(--ink); font-size: 13px; }
   .input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
@@ -80,8 +83,9 @@
   .card.is-pickable:hover::after { border-color: var(--up); }
   .card.is-dragging { opacity: .92; pointer-events: none; }
   .dragging, .dragging * { cursor: grabbing !important; }
-  .space #viewport, .space #viewport * { cursor: grab !important; }
-  .panning #viewport, .panning #viewport * { cursor: grabbing !important; }
+  .space .viewport, .space .viewport * { cursor: grab !important; }
+  .panning .viewport, .panning .viewport * { cursor: grabbing !important; }
+  .splitting, .splitting * { cursor: col-resize !important; user-select: none; }
   .connecting, .connecting * { cursor: crosshair !important; }
 
   .handle { position: absolute; width: calc(10px * var(--iz)); height: calc(10px * var(--iz)); background: var(--surface); border: calc(1.5px * var(--iz)) solid var(--accent); border-radius: calc(2px * var(--iz)); z-index: 4; }

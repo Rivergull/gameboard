@@ -5,7 +5,7 @@ import {
 import { toBlob } from 'html-to-image';
 import { assetBlob, forgetUrl, remote } from './assets.ts';
 import { putBlob } from './db.ts';
-import { contentBounds } from './canvas/geometry.ts';
+import { contentBounds, viewportEl } from './canvas/geometry.ts';
 import { board, get, mutate, openBoard, replaceAsChange, set, setLive, toast } from './store.ts';
 
 const safeName = (s: string) => s.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').toLowerCase() || 'gameboard';
@@ -113,7 +113,7 @@ export async function exportPng(): Promise<void> {
   set({ sel: [], selConn: null, editing: null, valueEdit: null });
   setLive({ hover: null, tip: null });
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-  const world = document.getElementById('world')!;
+  const world = viewportEl()!.querySelector<HTMLElement>('.world')!;
   const r = contentBounds();
   if (!r) return toast('This board is empty.');
   const pad = 40, w = Math.ceil(r.w + pad * 2), h = Math.ceil(r.h + pad * 2);

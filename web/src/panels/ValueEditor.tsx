@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { computeWorkspace, editCard, isFormula, transact, type ValueCard, type ValueFormat } from '@gameboard/shared';
 import { formulaHooks } from '../canvas/interact.ts';
-import { rectOf, viewportEl } from '../canvas/geometry.ts';
+import { floatX, insets, rectOf, viewportEl } from '../canvas/geometry.ts';
 import { suggestions, Suggest } from '../cards/Note.tsx';
 import { patch } from '../cards/shared.tsx';
 import { get, set, useLive, useStore } from '../store.ts';
@@ -56,12 +56,12 @@ function Panel({ card, draft }: { card: ValueCard; draft: string }) {
 
   useEffect(() => {
     formulaHooks.commit = () => latest.current.commit();
-    formulaHooks.insert = (id) => {
-      const c = get().ws.boards[get().boardId]?.cards[id] as ValueCard;
+    formulaHooks.insert = (id, from = get().boardId) => {
+      const b = get().ws.boards[from]!, c = b.cards[id] as ValueCard;
       const v = get().valueEdit!.draft, el = input.current!, at = el.selectionStart ?? v.length;
       // Clicking a second box right after another adds them, so quick clicks still make a valid formula.
       const glue = /[\p{L}\p{N}_)%]\s*$/u.test(v.slice(0, at)) ? ' + ' : '';
-      latest.current.insert(glue + c.key);
+      latest.current.insert(glue + (from === get().boardId ? c.key : `${b.slug}.${c.key}`));
     };
     input.current!.focus({ preventScroll: true });
     input.current!.select();
@@ -77,8 +77,8 @@ function Panel({ card, draft }: { card: ValueCard; draft: string }) {
   if (!r || !vp || !view) return null;
   const W = 340, x = r.x * view.z + view.x, y = r.y * view.z + view.y, w = r.w * view.z, h = r.h * view.z;
   const below = y + h + 12 + height < vp.clientHeight - 8;
-  const left = Math.max(84, Math.min(vp.clientWidth - W - 12, x + w / 2 - W / 2));
-  const top = below ? y + h + 12 : Math.max(64, y - height - 12);
+  const left = floatX(x + w / 2, W, vp);
+  const top = below ? y + h + 12 : Math.max(insets().top, y - height - 12);
 
   const keys = inputs.map((i) => i.c.key);
   const starters: [string, string][] = keys.length >= 2 ? [

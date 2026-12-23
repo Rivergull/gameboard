@@ -107,6 +107,16 @@ Double-click a box, or select it and start typing.
 - **Several at once:** Ctrl+click (Cmd on a Mac) or Shift+click the cards, then press **Link** or `L`. Every card links into the one you clicked last, so click the formula box or hub last.
 - **One at a time:** with nothing selected, press **Line** or `L`, click the first card, then the second.
 
+## Split view
+
+Press **Alt+S** or the two-pane button in the top bar to work on two boards at once.
+
+- Pick each pane's board from its header. The same board can be open in both.
+- Click a pane to make it active (blue line on top). The toolbar, shortcuts and zoom controls act on that pane. Undo covers the whole workspace.
+- Copy in one pane and paste in the other, or drag cards across to move them.
+- While typing a formula, click a Value Box in the other pane to insert it as `board_slug.key`.
+- Drag the divider to resize, or double-click it for equal halves.
+
 ## Back up and restore
 
 Online, your boards live in this browser only, so save backups.

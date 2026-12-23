@@ -1,7 +1,7 @@
-import { memo } from 'react';
+import { memo, useContext } from 'react';
 import type { Connector } from '@gameboard/shared';
 import { EditableText } from '../cards/shared.tsx';
-import { get, mutate, set, useLive, useStore } from '../store.ts';
+import { get, inPane, mutate, PaneContext, set, useLive, useStore } from '../store.ts';
 import { rectOf, routeOf } from './geometry.ts';
 import { startEndDrag } from './interact.ts';
 import { route, type P, type Route } from './route.ts';
@@ -13,6 +13,7 @@ const arrow = (tip: P, angle: number, size = 9) => {
 
 /** All links on the board. Re-renders with the pointer while something moves; each path is cheap to compute. */
 export function Connectors() {
+  const pane = useContext(PaneContext);
   const boardId = useStore((s) => s.boardId);
   const b = useStore((s) => s.ws.boards[boardId]);
   const showAuto = useStore((s) => s.settings.autoLinks);
@@ -24,10 +25,10 @@ export function Connectors() {
   const hover = useLive((s) => s.hover);
   const draft = useLive((s) => s.draft);
   if (!b) return null;
-  const items = Object.values(b.connectors).filter((k) => !k.auto || showAuto || k.id === selConn)
-    .map((k) => ({ k, r: routeOf(k) })).filter((x): x is { k: Connector; r: Route } => !!x.r);
+  const items = inPane(pane, () => Object.values(b.connectors).filter((k) => !k.auto || showAuto || k.id === selConn)
+    .map((k) => ({ k, r: routeOf(k) })).filter((x): x is { k: Connector; r: Route } => !!x.r));
   const focus = hover ?? (sel.length === 1 ? sel[0] : null);
-  const from = draft && rectOf(draft.from), over = draft?.over && rectOf(draft.over);
+  const [from, over] = inPane(pane, () => [draft && rectOf(draft.from), draft?.over && rectOf(draft.over)]);
   const dr = draft && from ? route({ rect: from }, over ? { rect: over } : draft.to, 'straight') : null;
   return (
     <>
