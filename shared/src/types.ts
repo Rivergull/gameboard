@@ -4,7 +4,7 @@ import { z } from 'zod';
  * Raised whenever cards gain types or fields that an older bridge would reject or drop. The browser
  * refuses a bridge with a lower number, so nothing is lost to it.
  */
-export const FORMAT = 2;
+export const FORMAT = 3;
 
 /** Ids double as file names in ./workspace, so the character set is deliberately strict. */
 export const IdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, 'ids may only contain letters, digits, "_" and "-"');
@@ -80,6 +80,8 @@ export const UiCardSchema = z.object({
   ...base, type: z.literal('ui'), kind: UiKindSchema, color: UiColorSchema.optional(), text: z.string().max(2000).default(''),
   fontSize: num.min(4).max(400).optional(), radius: num.min(0).max(999).optional(), align: AlignSchema.optional(),
   value: z.string().max(4000).optional(), max: z.string().max(4000).optional(), disabledWhen: z.string().max(4000).optional(),
+  /** Play mode: clicking a button closes the popup or returns to the previous screen. */
+  back: z.boolean().optional(),
 });
 export const CardSchema = z.discriminatedUnion('type', [
   NoteCardSchema, ImageCardSchema, BoardCardSchema, ColumnCardSchema, ChecklistCardSchema, ValueCardSchema, FrameCardSchema, UiCardSchema,
@@ -121,6 +123,8 @@ export const ConnectorSchema = z.object({
   label: z.string().max(400).optional(),
   /** Created automatically because a formula references the source. Hideable, and never counted in INPUTS. */
   auto: z.boolean().optional(),
+  /** Play mode: whether the frame this leads to replaces the screen or opens over it. Unset = decided by size. */
+  opens: z.enum(['screen', 'popup']).optional(),
 });
 export type Connector = z.infer<typeof ConnectorSchema>;
 

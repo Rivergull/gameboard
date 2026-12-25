@@ -1,6 +1,6 @@
 import {
   AppWindow, Archive, Badge as BadgeIcon, CheckSquare, ChevronRight, CircleHelp, Columns3, Download, FileJson, FolderInput, Grid3x3, History, Home, Image as ImageIcon, Inbox, LayoutDashboard, Link2, LoaderCircle, Maximize,
-  Minus, Monitor, Moon, MoveUpRight, PanelTop, Plug, PlugZap, Plus, RectangleHorizontal, Redo2, Smartphone, SquareMousePointer, Tablet, TextCursor, RotateCcw, Settings2, SquareSplitHorizontal, StickyNote, Sun, Trash2, Undo2, Variable, X, type LucideIcon,
+  Minus, Monitor, Moon, MoveUpRight, PanelTop, Play, Plug, PlugZap, Plus, RectangleHorizontal, Redo2, Smartphone, SquareMousePointer, Tablet, TextCursor, RotateCcw, Settings2, SquareSplitHorizontal, StickyNote, Sun, Trash2, Undo2, Variable, X, type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { breadcrumbs, FRAME_PRESETS, renameBoard, UI_DEFAULTS, type Board, type FramePreset, type UiKind } from '@gameboard/shared';
@@ -9,6 +9,7 @@ import { exportJson, exportPng, restoreBackup, saveBackup } from '../backup.ts';
 import { connectBridge, disconnectBridge, pull, push, revertRemote } from '../bridge.ts';
 import { CardView } from '../canvas/CardView.tsx';
 import { fitContent, toWorld, zoomAt } from '../canvas/geometry.ts';
+import { startPlay } from '../flow.ts';
 import { createAt, createFrame, createUi, deleteCards, dropAt, formulaHooks, freeSpot, linkable, linkSelection, TOOL_LABEL, type Tool } from '../canvas/interact.ts';
 import { EditableText } from '../cards/shared.tsx';
 import { get, live, mutate, openBoard, redo, revertLocal, set, setLive, setSettings, toast, undo, useLive, useStore, type Settings } from '../store.ts';
@@ -66,7 +67,7 @@ export function TopBar() {
   const ws = useStore((s) => s.ws), boardId = useStore((s) => s.boardId);
   const canUndo = useStore((s) => s.undo.length > 0), canRedo = useStore((s) => s.redo.length > 0);
   const bridge = useStore((s) => s.bridge), settings = useStore((s) => s.settings), historyOpen = useStore((s) => s.historyOpen), split = useStore((s) => !!s.split);
-  const crumbs = breadcrumbs(ws, boardId);
+  const crumbs = breadcrumbs(ws, boardId), hasScreens = Object.values(ws.boards[boardId]?.cards ?? {}).some((c) => c.type === 'frame' && !c.unsorted);
   const badge = { offline: ['Browser Offline Mode', 'bg-muted', Plug], connecting: ['Connecting to bridge…', 'bg-warn', LoaderCircle], connected: ['Local AI Bridge: Connected', 'bg-good', PlugZap], conflict: ['Choose a version', 'bg-warn', PlugZap] }[bridge] as [string, string, LucideIcon];
   return (
     <header className="absolute inset-x-0 top-0 z-40 flex h-[52px] items-center gap-2 border-b border-line bg-surface pl-3 pr-2" data-chrome>
@@ -77,6 +78,7 @@ export function TopBar() {
         <span className={`h-2 w-2 rounded-full ${badge[1]}`} /><span className="hidden md:inline">{badge[0]}</span>
       </button>
       <span className="mx-1 h-5 w-px bg-line" />
+      {hasScreens && <button className="top-btn" aria-label="Play" title="Play: click through your screens (P)" onClick={startPlay}><Play size={16} /><span className="hidden lg:inline">Play</span></button>}
       <button className={`top-btn ${split ? 'bg-hover !text-accent' : ''}`} aria-label="Split view" title={`${split ? 'Close split view' : 'Split view: two boards side by side'} (Alt+S)`} aria-pressed={split} onClick={toggleSplit}><SquareSplitHorizontal size={17} /></button>
       <button className="top-btn" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!canUndo} onClick={undo}><Undo2 size={17} /></button>
       <button className="top-btn" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={!canRedo} onClick={redo}><Redo2 size={17} /></button>
@@ -278,6 +280,7 @@ const KEYS: [string, string][] = [
   ['Double-click', 'New note, open board, or edit card'], ['Space + drag', 'Pan (also middle mouse, or two fingers)'], ['Scroll wheel', 'Zoom at the cursor'], ['Z', 'Fit content'], ['Ctrl 0', 'Zoom to 100%'],
   ['N V I B C T', 'Note, Value, Image, Board, Column, To-do'], ['L', 'Link the selected cards into the last one, or pick two cards to link'], ['Ctrl or Shift click', 'Add to or remove from selection'], ['Alt while dragging', 'Skip snapping'], ['G', 'Snap to grid'], ['Alt S', 'Split view: two boards side by side'],
   ['F', 'Add a screen frame'], ['U', 'Add a UI element'], ['] and [', 'Bring to front, send to back (one step with Ctrl)'], ['Ctrl G', 'Group. Ungroup with Ctrl Shift G'], ['Ctrl Shift L', 'Lock or unlock'],
+  ['P', 'Play: click through screens. Esc stops, Backspace goes back, H shows what is clickable'],
   ['Arrows', 'Nudge 1 px, with Shift 10 px'], ['Enter', 'Edit the selected card'], ['Ctrl D', 'Duplicate'], ['Ctrl C, Ctrl V', 'Copy and paste cards, images or text'], ['Ctrl Z, Ctrl Shift Z', 'Undo and redo'], ['Delete', 'Delete selection'],
 ];
 function Dialog({ title, children, onClose, wide }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean }) {

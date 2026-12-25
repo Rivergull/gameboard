@@ -4,6 +4,8 @@ import { openCard } from './canvas/CardView.tsx';
 import { fitContent, zoomAt } from './canvas/geometry.ts';
 import { activateTool, deleteSelection, HistoryDrawer, Modals, Overlays, Toolbar, TopBar } from './panels/chrome.tsx';
 import { Panes } from './panels/Panes.tsx';
+import { Player } from './panels/Player.tsx';
+import { startPlay } from './flow.ts';
 import { toggleSplit } from './panes.ts';
 import { groupSelection, moveLayer, toggleLock, ungroupSelection } from './arrange.ts';
 import { duplicate } from './clipboard.ts';
@@ -47,6 +49,7 @@ function onKey(e: KeyboardEvent): void {
     const n = e.shiftKey ? 10 : 1, dx = e.key === 'ArrowLeft' ? -n : e.key === 'ArrowRight' ? n : 0, dy = e.key === 'ArrowUp' ? -n : e.key === 'ArrowDown' ? n : 0;
     mutate('Nudged card', (d) => { const b = d.boards[s.boardId]!, ids = topLevel(b, s.sel).filter((id) => { const c = b.cards[id]!; return !c.columnId && !c.unsorted && !c.locked; }); for (const id of ids) placeCard(b, id, b.cards[id]!.x + dx, b.cards[id]!.y + dy); settle(b, ids); }, 'nudge');
   });
+  if (k === 'p') return run(startPlay);
   if (e.key === '?') return run(() => set({ modal: 'help' }));
   if (k === 'g') return run(() => setSettings({ grid: !s.settings.grid }));
   if (k === 'z') return run(() => fitContent());
@@ -75,7 +78,7 @@ export function App() {
   return (
     <div className="fixed inset-0 overflow-hidden bg-canvas text-ink">
       <Panes />
-      <Toolbar /><HistoryDrawer /><TopBar /><Overlays /><Modals />
+      <Toolbar /><HistoryDrawer /><TopBar /><Player /><Overlays /><Modals />
     </div>
   );
 }

@@ -376,13 +376,15 @@ export function putConnector(ws: Workspace, boardId: string, input: Partial<Conn
   const f = cardOf(input.from), t = cardOf(input.to);
   if ((f && !b.cards[f]) || (t && !b.cards[t]) || (f && f === t)) return null;
   const data = !!f && !!t && b.cards[f]!.type === 'value' && b.cards[t]!.type === 'value';
+  // A link from something on a screen to a screen is a step in play mode, so it shows its direction.
+  const step = !!f && !!t && b.cards[t]!.type === 'frame' && (b.cards[f]!.type === 'frame' || !!(b.cards[b.cards[f]!.columnId ?? ''] ?? b.cards[f]!).frameId);
   if (f && t) for (const k of Object.values(b.connectors)) if (cardOf(k.from) === f && cardOf(k.to) === t) {
     // Drawing over an auto link promotes it to a real one, so it starts counting in INPUTS.
     Object.assign(k, input, { id: k.id });
     if (!input.auto) delete k.auto;
     return k;
   }
-  const k: Connector = { id: uid('k'), style: data ? 'curve' : 'straight', ...(data ? { arrowEnd: true } : {}), ...input };
+  const k: Connector = { id: uid('k'), style: data ? 'curve' : 'straight', ...(data || step ? { arrowEnd: true } : {}), ...input };
   b.connectors[k.id] = k;
   return k;
 }

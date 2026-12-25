@@ -39,14 +39,14 @@ export function duplicate(ids: string[]): void {
 
 function onCopy(e: ClipboardEvent): void {
   const { sel, ws, boardId } = get();
-  if (typing() || !sel.length || !e.clipboardData) return;
+  if (typing() || get().play || !sel.length || !e.clipboardData) return;
   e.preventDefault();
   e.clipboardData.setData('text/plain', MARK + JSON.stringify(copyCards(ws, boardId, sel)));
   if (e.type === 'cut') deleteCards(sel);
 }
 
 function onPaste(e: ClipboardEvent): void {
-  if (typing() || !e.clipboardData) return;
+  if (typing() || get().play || !e.clipboardData) return;
   const files = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'));
   const at = pastePoint();
   if (files.length) { e.preventDefault(); void addImages(files, at); return; }

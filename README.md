@@ -133,6 +133,18 @@ Double-click a box, or select it and start typing.
 | Ctrl+G, Ctrl+Shift+G | Group, ungroup. Click selects the group; double-click picks one card in it |
 | Ctrl+Shift+L | Lock or unlock. Locked cards cannot be moved, edited or deleted, by you or an agent |
 
+## Play a mockup
+
+Press **Play** (`P`) to click through your screens. It starts from the selected screen, and nothing you click changes the board.
+
+- **Link:** select a button, sprite or any card on a screen, press **On click** in its toolbar and choose what it opens. Drawing a line (`L`) to a screen does the same. Linking a whole screen makes a click anywhere on it count.
+- **Popups:** a popup placed on a screen stays hidden there until a link opens it. A separate small frame opens centred over the current screen; select its link to open it as a full screen instead.
+- **Closing:** set a button's **On click** to **Go back, or close the popup**. Clicking outside a popup also closes it.
+- **Live numbers:** a button that is greyed out by its formula does not work in play mode either.
+- **Keys:** Backspace goes back, `R` restarts, `H` shows what is clickable, Esc stops.
+
+Ask your agent to "check the flow of my menu screens" to find dead ends, unreachable screens and buttons without a link.
+
 ## Split view
 
 Press **Alt+S** or the two-pane button in the top bar to work on two boards at once.
@@ -180,4 +192,4 @@ npm run check
 npm run test:e2e
 ```
 
-`check` runs types, unit and integration tests, and builds. `test:e2e` drives the built app in Chromium, in three parts at once; add `-- main`, `-- split` or `-- mockup` to run one. See [ARCHITECTURE.md](ARCHITECTURE.md) for how it fits together.
+`check` runs types, unit and integration tests, and builds. `test:e2e` drives the built app in Chromium, in four parts at once; add `-- main`, `-- split`, `-- mockup` or `-- flow` to run one. See [ARCHITECTURE.md](ARCHITECTURE.md) for how it fits together.

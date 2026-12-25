@@ -1,13 +1,14 @@
 import {
   AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceAround, AlignStartHorizontal, AlignStartVertical,
-  AlignVerticalSpaceAround, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUp, ArrowUpToLine, Bold, Columns3, Copy, CornerDownRight, Droplet, FolderOpen, Frame, Group, Heading, Italic, Layers, Link2, Lock, LockOpen, Proportions, ScanLine, List, Minus, MoveHorizontal, PencilLine, Spline,
+  AlignVerticalSpaceAround, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUp, ArrowUpToLine, Bold, Columns3, Copy, CornerDownRight, Droplet, FolderOpen, Frame, Group, Heading, Italic, Layers, Link2, Lock, LockOpen, Proportions, ScanLine, List, Minus, MousePointerClick, MoveHorizontal, PencilLine, PictureInPicture2, Play, Spline,
   Slash, Trash2, Type, Ungroup, Variable, type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
-  alignRects, BOARD_ICONS, editCard, COLORS, distributeRects, FRAME_PRESETS, groupIntoColumn, placeCard, settle, topLevel, unionRect,
+  alignRects, BOARD_ICONS, editCard, COLORS, distributeRects, FRAME_PRESETS, framesOf, groupIntoColumn, layerOfCard, placeCard, screensOf, settle, topLevel, unionRect,
   type Align, type Card, type Color, type Connector, type FrameCard, type Placed, type Positions, type UiColor,
 } from '@gameboard/shared';
+import { flowOf, setClick, setOpens, startPlay } from '../flow.ts';
 import { arrangeable, canGroup, canUngroup, groupSelection, moveLayer, toggleLock, ungroupSelection } from '../arrange.ts';
 import { openCard } from '../canvas/CardView.tsx';
 import { floatX, insets, rectOf, routeOf, viewportEl } from '../canvas/geometry.ts';
@@ -246,7 +247,7 @@ function SingleTools({ id, editing }: { id: string; editing: boolean }) {
         </div>
       )}
       {c.type !== 'image' && <><Sep />{c.type === 'board' ? <ColorDrop kind="solid" value={sub?.color} onPick={(color) => setBoard({ color })} /> : c.type === 'ui' ? <ColorDrop kind={c.kind === 'text' ? 'text' : 'ui'} value={uiColor(c)} onPick={(color) => patch(id, { color }, 'Changed colour')} /> : <ColorDrop kind="tint" value={c.color ?? 'white'} onPick={(color) => patch(id, { color: color === 'white' ? (null as never) : color }, 'Changed colour')} />}</>}
-      {c.type === 'image' && <Sep />}<Arrange />
+      {c.type === 'image' && <Sep />}<OnClick c={c} /><Arrange />
       <Sep />
       <Btn icon={Copy} label="Duplicate (Ctrl+D)" onClick={() => duplicate([id])} />
       <Btn icon={Trash2} label="Delete" danger onClick={() => deleteCards([id])} />
@@ -259,6 +260,7 @@ function FrameTools({ c }: { c: FrameCard }) {
   const { pop, at } = useMenuPlace(menu, menuRef);
   return (
     <>
+      <button className="icon-btn !w-auto gap-1.5 px-2 text-[13px] font-medium" title="Play from this screen (P)" onClick={startPlay}><Play size={15} />Play</button><OnClick c={c} /><Sep />
       <Btn icon={Type} label="Rename" onClick={() => set({ editing: c.id })} />
       <div className="relative" ref={menuRef}>
         <button className={`icon-btn ${menu ? 'is-active' : ''}`} aria-label="Screen size" title="Screen size" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}><Proportions size={16} /></button>
@@ -279,11 +281,48 @@ function FrameTools({ c }: { c: FrameCard }) {
   );
 }
 
+/** What a click on this element does in play mode. */
+function OnClick({ c }: { c: Card }) {
+  const [open, setOpen, ref] = usePopover();
+  const { pop, at } = useMenuPlace(open, ref);
+  const b = useStore((s) => s.ws.boards[s.boardId])!, flow = flowOf(b), here = layerOfCard(b, flow.popups, c);
+  if (!here) return null;
+  const link = flow.links.get(c.id), back = c.type === 'ui' && !!c.back && !link;
+  // Every other screen, and the frames drawn on each of them.
+  const inside = framesOf(b, c.columnId ? b.cards[c.columnId]! : c).map((f) => f.id);
+  const kids = (id: string) => Object.values(b.cards).filter((f): f is FrameCard => f.type === 'frame' && f.frameId === id && !f.unsorted);
+  const rows: { f: FrameCard; depth: number }[] = [];
+  const walk = (f: FrameCard, depth: number) => { if (f.id !== c.id && f.id !== here.id) rows.push({ f, depth }); kids(f.id).forEach((k) => walk(k, depth + 1)); };
+  screensOf(b).forEach((f) => walk(f, 0));
+  const targets = rows.filter(({ f }) => !inside.includes(f.id) || flow.popups.has(here.id));
+  const row = (key: string, on: boolean, text: string, run: () => void, note?: string, depth = 0) => (
+    <button key={key} role="menuitemradio" aria-checked={on} className={`flex w-full items-center gap-2 rounded-md py-1.5 pr-2.5 text-left text-[13px] hover:bg-hover ${on ? 'font-semibold text-accent' : ''}`} style={{ paddingLeft: 10 + depth * 14 }}
+      onPointerDown={(e) => e.preventDefault()} onClick={() => { run(); setOpen(false); }}><span className="min-w-0 flex-1 truncate">{text}</span>{note && <span className="shrink-0 font-normal text-muted">{note}</span>}</button>
+  );
+  return (
+    <div className="relative" ref={ref}>
+      <button className={`icon-btn ${open || link || back ? 'is-active' : ''}`} aria-label="On click" title="On click: what this opens in play mode" aria-haspopup="menu" aria-expanded={open} onPointerDown={(e) => e.preventDefault()} onClick={() => setOpen(!open)}><MousePointerClick size={16} /></button>
+      {open && (
+        <div ref={pop} role="menu" aria-label="On click" data-testid="click-menu" data-scroll className="panel absolute z-10 max-h-[340px] w-64 overflow-y-auto p-1.5" style={at}>
+          <p className="px-2.5 pb-1 pt-0.5 text-[12px] text-muted">On click, open</p>
+          {targets.map(({ f, depth }) => row(f.id, link?.to === f.id, f.title, () => setClick(c.id, f.id), link?.to === f.id ? (link.as === 'popup' ? 'popup' : 'screen') : undefined, depth))}
+          {!targets.length && <p className="px-2.5 py-1.5 text-[13px] leading-5 text-muted">Add a second screen to link to (F).</p>}
+          <div className="my-1 border-t border-line" />
+          {c.type === 'ui' && row('back', back, 'Go back, or close the popup', () => setClick(c.id, 'back'))}
+          {row('none', !link && !back, 'Nothing', () => setClick(c.id, null))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ConnectorTools({ k }: { k: Connector }) {
   const here = get().boardId;
   const up = (p: Partial<Connector>, label = 'Styled link') => mutate(label, (d) => { const c = d.boards[here]!.connectors[k.id]; if (c) Object.assign(c, p); });
+  const flow = flowOf(board()), link = [...flow.links.values(), ...flow.extra].find((l) => l.connector === k.id), popup = link?.as === 'popup';
   return (
     <>
+      {link && !flow.popups.has(link.to) && <><Btn icon={PictureInPicture2} label={popup ? 'Opens as a popup in play mode. Click to open as a full screen' : 'Opens as a full screen in play mode. Click to open as a popup'} active={popup} onClick={() => setOpens(k.id, popup ? 'screen' : 'popup')} /><Sep /></>}
       <Btn icon={Slash} label="Straight" active={k.style === 'straight'} onClick={() => up({ style: 'straight' })} />
       <Btn icon={Spline} label="Curve" active={k.style === 'curve'} onClick={() => up({ style: 'curve' })} />
       <Btn icon={CornerDownRight} label="Elbow" active={k.style === 'elbow'} onClick={() => up({ style: 'elbow' })} />

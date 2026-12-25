@@ -34,6 +34,8 @@ Card types: `note`, `image`, `board`, `column`, `checklist`, `value`, `frame`, `
 
 **UI elements** store formulas in `value`, `max` and `disabledWhen`, and `{{names}}` in `text`. `uiState` evaluates them against the computed workspace. Renames rewrite them like any other reference.
 
+**Play mode** has no data of its own beyond `opens` on a connector and `back` on an element. `flow.ts` reads a board's connectors as clicks: `readFlow` finds the links and which nested frames are popups, `openFrame` and `advance` move between states, and `flowReport` backs the `check_flow` tool. `Player.tsx` draws the real cards inside an `inert` layer with clear buttons on top, so playing cannot edit anything.
+
 `FORMAT` in `types.ts` goes up when a new kind of card or field would be lost by an older build. The web app and the stdio server refuse a bridge with a lower one.
 
 Ids double as file names and are limited to `[A-Za-z0-9_-]`. `normalizeWorkspace` repairs anything loaded from outside: dangling links, duplicate keys, orphaned boards, parent loops.
@@ -66,7 +68,7 @@ Direct edits to the JSON files are noticed within a second. A file that does not
 
 ## MCP tools
 
-`list_boards` `get_board` `create_board` `rename_board` `move_board` `delete_board` `add_cards` `update_cards` `move_cards` `delete_cards` `add_image` `add_connectors` `update_connector` `delete_connectors` `arrange_cards` `align_and_layout` `evaluate_formulas` `screenshot_board` `list_history` `revert_snapshot`
+`list_boards` `get_board` `create_board` `rename_board` `move_board` `delete_board` `add_cards` `update_cards` `move_cards` `delete_cards` `add_image` `add_connectors` `update_connector` `delete_connectors` `arrange_cards` `align_and_layout` `evaluate_formulas` `screenshot_board` `check_flow` `list_history` `revert_snapshot`
 
 Each call is one history entry. Locked cards are refused by the update, move, delete and layout tools. `screenshot_board` opens `/?capture=1&board=<id>` (plus `&frame=<id>` for one screen), waits for layout and images, and returns the PNG path with every card's pixel position. In `revert_snapshot`, `change` undoes one entry and `restore` returns to just before it.
 

@@ -9,8 +9,8 @@ import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// Three independent parts run side by side, each with its own server, browser and workspace. Name one to run it alone: npm run test:e2e -- mockup
-const PARTS = ['main', 'split', 'mockup'], part = process.argv[2];
+// Four independent parts run side by side, each with its own server, browser and workspace. Name one to run it alone: npm run test:e2e -- mockup
+const PARTS = ['main', 'split', 'mockup', 'flow'], part = process.argv[2];
 if (!part) {
   const codes = await Promise.all(PARTS.map((n) => new Promise((ok) => {
     const c = spawn(process.execPath, [fileURLToPath(import.meta.url), n], { stdio: ['ignore', 'pipe', 'inherit'] });
@@ -615,6 +615,71 @@ await step('split view: a bar on one board binds to a Value Box clicked in the o
   await bare(); await m.keyboard.press('Alt+s'); await m.waitForTimeout(200); const left = m.locator(`[data-pane="0"] [data-card-id="${gauge}"]`);
   await left.dblclick(); await left.dblclick(); await m.getByTestId('ui-editor').getByLabel('Maximum').fill('');
   await m.locator('[data-pane="1"] .card[data-type=value]').first().click(); assert.match(await m.getByTestId('ui-editor').getByLabel('Maximum').inputValue(), /^upgrades\./); await shot(m, '41-split-bind'); await m.keyboard.press('Escape');
+});
+await m.context().close();
+}
+
+if (part === 'flow') {
+console.log('Play mode');
+const m = await open('flow');
+const cards = async () => (await saved(m)).home.cards, bare = async () => { await m.keyboard.press('Escape'); await m.keyboard.press('Escape'); };
+const add = async (key, name) => { await m.keyboard.press(key); await m.getByTestId('tool-menu').getByRole('menuitem', { name }).click(); await m.waitForTimeout(80); return m.evaluate(() => document.querySelector('.card.is-selected').dataset.cardId); };
+const pick = async (id) => { await bare(); await card(m, id).locator('.frame-label').click(); };
+const rename = async (name) => { await m.getByRole('button', { name: 'Rename' }).click(); await m.keyboard.type(name); await m.keyboard.press('Enter'); await m.waitForTimeout(40); };
+const onClick = async (name) => { await m.getByTestId('selection-bar').getByRole('button', { name: 'On click', exact: true }).click(); await m.getByTestId('click-menu').getByRole('menuitemradio', { name }).click(); await m.waitForTimeout(40); };
+const stage = async () => { const s = m.getByTestId('stage'); return [await s.getAttribute('data-screen'), await s.getAttribute('data-popups')]; };
+const hot = (id) => m.locator(`[data-hot="${id}"]`);
+let menu, play, game, shop, close, buy, alert, ok;
+await step('screens are linked from the On click menu, with arrows to show it', async () => {
+  menu = await add('f', /Desktop/); await rename('Menu'); play = await add('u', 'Button');
+  await pick(menu); await m.keyboard.press('Control+d'); game = await m.evaluate(() => document.querySelector('.card.is-selected').dataset.cardId); await rename('Game');
+  buy = Object.values(await cards()).find((c) => c.frameId === game).id;
+  shop = await add('f', /Popup/); await rename('Shop'); close = await add('u', 'Button');
+  await bare(); await m.keyboard.press('z'); await m.waitForTimeout(60);
+  await card(m, play).click(); await m.getByRole('button', { name: 'On click', exact: true }).click(); await shot(m, '60-click-menu'); assert.ok(await inWindow(m.getByTestId('click-menu'))); await m.keyboard.press('Escape');
+  await onClick(/^Game/);
+  await bare(); await card(m, close).click(); await onClick(/Go back/); assert.equal((await cards())[close].back, true);
+  const k = Object.values((await saved(m)).home.connectors).filter((x) => x.from.cardId === play); assert.deepEqual(k.map((x) => [x.to.cardId, x.arrowEnd]), [[game, true]]);
+});
+await step('clicking moves between screens; Back, Restart and Esc work, and the board is untouched', async () => {
+  await pick(menu); const before = await cards(); await m.keyboard.press('p'); assert.deepEqual(await stage(), [menu, '']); await shot(m, '61-play');
+  assert.match(await m.getByTestId('play-title').innerText(), /Menu/); const b = await m.getByTestId('stage').boundingBox(); assert.ok(b.width <= 1280 && b.y >= 52 && Math.abs(b.width / b.height - 16 / 9) < 0.01);
+  await hot(play).click(); assert.equal((await stage())[0], game);
+  await m.keyboard.press('Backspace'); assert.equal((await stage())[0], menu); assert.ok(await m.getByRole('button', { name: 'Back', exact: true }).isDisabled());
+  await hot(play).focus(); await m.keyboard.press('Enter'); assert.equal((await stage())[0], game); await m.keyboard.press('r'); assert.equal((await stage())[0], menu);
+  await m.keyboard.press('Delete'); await m.keyboard.press('n'); await m.keyboard.press('Control+z');
+  await m.keyboard.press('Escape'); assert.equal(await m.getByTestId('player').count(), 0); assert.deepEqual(await cards(), before);
+});
+await step('a popup drawn on a screen stays hidden until its button opens it, and closes again', async () => {
+  // Move the popup aside so that the button under it can be reached.
+  await bare(); await card(m, shop).click({ position: { x: 8, y: 8 } }); await m.keyboard.press('Shift+ArrowUp'); await card(m, shop).click({ position: { x: 8, y: 8 } });
+  const f = await card(m, shop).boundingBox(); await drag(m, { x: f.x + 8, y: f.y + 8 }, { x: f.x + 8, y: f.y - 82 }, ['Alt']);
+  await bare(); await card(m, buy).click(); await onClick(/Shop/);
+  await pick(menu); await m.keyboard.press('p'); await hot(play).click(); assert.deepEqual(await stage(), [game, '']); assert.equal(await m.locator(`.play-cards [data-card-id="${shop}"]`).count(), 0);
+  await hot(buy).click(); assert.deepEqual(await stage(), [game, shop]); await shot(m, '62-popup');
+  await hot(close).click(); assert.deepEqual(await stage(), [game, '']);
+  await hot(buy).click(); await m.mouse.click(120, 860); assert.deepEqual(await stage(), [game, '']);
+  await m.keyboard.press('Backspace'); assert.equal((await stage())[0], menu, 'Back reopened the popup'); await m.keyboard.press('Escape');
+});
+await step('a greyed-out button does nothing and says why, until the numbers allow it', async () => {
+  await bare(); await card(m, play).dblclick(); await m.getByTestId('ui-editor').getByLabel('Greyed out when').fill('base_damage < 60'); await m.keyboard.press('Enter');
+  await pick(menu); await m.keyboard.press('p'); await m.locator(`[data-off="${play}"]`).click(); assert.equal((await stage())[0], menu); assert.match(await m.getByTestId('play-title').innerText(), /Greyed out while base_damage < 60/); await m.keyboard.press('Escape');
+  await setFormula(m, 'v_base', '80'); await pick(menu); await m.keyboard.press('p'); await hot(play).click(); assert.equal((await stage())[0], game); await m.keyboard.press('Escape');
+});
+await step('a small separate screen opens over the current one, or as a screen when told to', async () => {
+  await bare(); alert = await add('f', /Popup/); await rename('Alert'); ok = await add('u', 'Button'); await onClick(/Go back/);
+  await bare(); await m.keyboard.press('z'); await m.waitForTimeout(60); await card(m, play).click(); await onClick(/^Alert/);
+  await m.keyboard.press('p'); await hot(play).click(); assert.deepEqual(await stage(), [menu, alert]); await shot(m, '63-overlay');
+  await hot(ok).click(); assert.deepEqual(await stage(), [menu, '']); await m.keyboard.press('h'); await shot(m, '64-areas'); await m.keyboard.press('Escape');
+  const id = Object.values((await saved(m)).home.connectors).find((k) => k.from.cardId === play).id;
+  const p1 = await m.evaluate((i) => { const p = document.querySelector(`[data-conn-id="${i}"] .conn-hit`), l = p.getTotalLength(), q = p.getPointAtLength(l * 0.6), t = p.getScreenCTM(); return { x: q.x * t.a + t.e, y: q.y * t.d + t.f }; }, id);
+  await bare(); await m.mouse.click(p1.x, p1.y); await shot(m, '65-link-tools'); await m.getByRole('button', { name: /Opens as a popup/ }).click();
+  await pick(menu); await m.keyboard.press('p'); await hot(play).click(); assert.deepEqual(await stage(), [alert, '']); await m.keyboard.press('Escape');
+});
+await step('a screen that leads nowhere is called a dead end; Play is one undo-free button', async () => {
+  await bare(); const end = await add('f', /Phone portrait/); await m.getByTestId('selection-bar').getByRole('button', { name: 'Play', exact: true }).click(); assert.equal((await stage())[0], end);
+  assert.match(await m.getByTestId('play-title').innerText(), /Dead end/); await shot(m, '66-dead-end'); await m.getByRole('button', { name: 'Close', exact: true }).click(); assert.equal(await m.getByTestId('player').count(), 0);
+  await bare(); await m.getByRole('banner').getByRole('button', { name: 'Play' }).click(); assert.equal((await stage())[0], menu); await m.keyboard.press('Escape');
 });
 await m.context().close();
 }

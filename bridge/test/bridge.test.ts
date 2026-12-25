@@ -31,7 +31,7 @@ describe('stdio without a running bridge', () => {
   it('works on the files directly', async () => {
     const c = await stdio(), call = caller(c);
     const tools = (await c.listTools()).tools.map((t) => t.name);
-    expect(tools).toHaveLength(20);
+    expect(tools).toHaveLength(21);
     const tree = await call('list_boards');
     expect(tree.root.children[0].slug).toBe('upgrades');
     const b = await call('get_board');
@@ -108,6 +108,24 @@ describe('with the bridge running', () => {
       if (process.env.SHOTS) copyFileSync(s.filePath, join(process.env.SHOTS, '40-ai-frame.png'));
     }
   }, 30000);
+  it('wires screens together and checks the flow', async () => {
+    const { boardId } = await call('create_board', { title: 'Flow', x: 0, y: 5000 });
+    await call('add_cards', { boardId, cards: [
+      { type: 'frame', id: 'w_menu', title: 'Menu', preset: 'desktop', x: 0, y: 0 }, { type: 'frame', id: 'w_game', title: 'Game', preset: 'desktop', x: 1400, y: 0 }, { type: 'frame', id: 'w_shop', title: 'Shop', preset: 'popup', frameId: 'w_game', x: 400, y: 200 },
+      { type: 'ui', id: 'w_play', kind: 'button', frameId: 'w_menu', x: 10, y: 10 }, { type: 'ui', id: 'w_open', kind: 'button', frameId: 'w_game', x: 10, y: 10 }, { type: 'ui', id: 'w_close', kind: 'button', frameId: 'w_shop', x: 10, y: 10, back: true },
+    ] });
+    const { connectorIds } = await call('add_connectors', { connectors: [{ from: 'w_play', to: 'w_game' }, { from: 'w_open', to: 'w_shop' }] });
+    const r = await call('check_flow', { boardId });
+    expect(r).toMatchObject({ start: 'w_menu', unreachable: [], deadEnds: [], noWayBack: ['w_game', 'w_shop'] });
+    expect(r.screens.find((s: Out) => s.id === 'w_shop')).toMatchObject({ kind: 'popup', back: ['w_close'] });
+    await call('update_cards', { cards: [{ id: 'w_close', back: false }] });
+    await call('update_connector', { id: connectorIds[0], opens: 'popup' });
+    const b = await call('get_board', { boardId });
+    expect(b.connectors.find((k: Out) => k.id === connectorIds[0])).toMatchObject({ opens: 'popup', arrowEnd: true });
+    const again = await call('check_flow', { boardId });
+    expect(again.deadEnds).toEqual(['w_shop']); expect(again.screens.find((s: Out) => s.id === 'w_shop').buttonsWithoutLink).toEqual(['w_close']);
+    await expect(call('check_flow', { boardId, startFrameId: 'w_play' })).rejects.toThrow(/not a frame/);
+  });
   it('routes a separate stdio agent through the bridge', async () => {
     const { w, until } = await listen();
     const c = await stdio();

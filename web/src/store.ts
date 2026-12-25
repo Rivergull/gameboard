@@ -59,6 +59,8 @@ interface State extends PaneState {
   /** A field that takes Value Box names has the keyboard, so clicking a box inserts it. */
   picking: boolean;
   historyOpen: boolean;
+  /** Frame that play mode started from, while it is on. */
+  play: string | null;
   modal: Modal;
   toast: { text: string; undo?: boolean; at: number } | null;
 }
@@ -70,7 +72,7 @@ const paneOf = ({ boardId, views, sel, selConn, connectMode, editing, valueEdit 
 
 const store = create<State>(() => ({
   ...freshPane(), pane: 0, other: freshPane(), split: null, ready: false, ws: placeholder, results: new Map(),
-  undo: [], redo: [], history: [], pulses: {}, settings: loadSettings(), bridge: 'offline', trayOpen: false, menu: null, picking: false, historyOpen: false, modal: null, toast: null,
+  undo: [], redo: [], history: [], pulses: {}, settings: loadSettings(), bridge: 'offline', trayOpen: false, menu: null, picking: false, historyOpen: false, play: null, modal: null, toast: null,
 }));
 /** Which pane a component is in. Outside the panes it is null, which means the active one. */
 export const PaneContext = createContext<PaneId | null>(null);
