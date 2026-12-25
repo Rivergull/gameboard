@@ -38,6 +38,21 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+      actions: read
     steps:
+      # While Settings > Pages > Source is still "Deploy from a branch", GitHub also publishes the README on
+      # every push. Let that finish first, so the app is always what ends up online.
+      - name: Wait for GitHub's own Pages build, if there is one
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 60); do
+            busy=$(gh run list -R "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" --json name,status --jq '[.[] | select(.name == "pages build and deployment" and .status != "completed")] | length') || busy=0
+            [ "$busy" = 0 ] && break
+            sleep 5
+          done
       - id: deployment
         uses: actions/deploy-pages@v5
