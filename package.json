@@ -17,6 +17,7 @@
     "dev": "npm run dev -w web",
     "bridge": "node scripts/ensure-build.mjs && node bridge/dist/index.mjs",
     "build": "npm run build -w web && npm run build -w bridge",
+    "install-skill": "node scripts/install-skill.mjs",
     "typecheck": "tsc -p shared && tsc -p web && tsc -p bridge",
     "test": "vitest run",
     "test:e2e": "node web/e2e/ui.mjs",

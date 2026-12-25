@@ -1,9 +1,10 @@
 import {
-  AppWindow, Archive, Badge as BadgeIcon, CheckSquare, ChevronRight, CircleHelp, Columns3, Download, FileJson, FolderInput, Grid3x3, History, Home, Image as ImageIcon, Inbox, LayoutDashboard, Link2, LoaderCircle, Maximize,
+  AppWindow, Archive, Badge as BadgeIcon, Check, CheckSquare, ChevronRight, CircleHelp, Columns3, Copy, Download, FileJson, FolderInput, Grid3x3, History, Home, Image as ImageIcon, Inbox, LayoutDashboard, Link2, LoaderCircle, Maximize,
   Minus, Monitor, Moon, MoveUpRight, PanelTop, Play, Plug, PlugZap, Plus, RectangleHorizontal, Redo2, Smartphone, SquareMousePointer, Tablet, TextCursor, RotateCcw, Settings2, SquareSplitHorizontal, StickyNote, Sun, Trash2, Undo2, Variable, X, type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { breadcrumbs, FRAME_PRESETS, renameBoard, UI_DEFAULTS, type Board, type FramePreset, type UiKind } from '@gameboard/shared';
+import { breadcrumbs, FRAME_PRESETS, renameBoard, skillBody, UI_DEFAULTS, type Board, type FramePreset, type UiKind } from '@gameboard/shared';
+import skill from '../../../skills/gameboard/SKILL.md?raw';
 import { pickImages } from '../assets.ts';
 import { exportJson, exportPng, restoreBackup, saveBackup } from '../backup.ts';
 import { connectBridge, disconnectBridge, pull, push, revertRemote } from '../bridge.ts';
@@ -283,6 +284,18 @@ const KEYS: [string, string][] = [
   ['P', 'Play: click through screens. Esc stops, Backspace goes back, H shows what is clickable'],
   ['Arrows', 'Nudge 1 px, with Shift 10 px'], ['Enter', 'Edit the selected card'], ['Ctrl D', 'Duplicate'], ['Ctrl C, Ctrl V', 'Copy and paste cards, images or text'], ['Ctrl Z, Ctrl Shift Z', 'Undo and redo'], ['Delete', 'Delete selection'],
 ];
+/** For chats in the browser. Agents connected through the bridge get the same guide by themselves. The button reports back itself, since toasts sit behind an open dialog. */
+function CopyGuide() {
+  const [state, setState] = useState<'idle' | 'done' | 'failed'>('idle');
+  useEffect(() => { if (state === 'idle') return; const t = setTimeout(() => setState('idle'), 3000); return () => clearTimeout(t); }, [state]);
+  const copy = async () => { try { await navigator.clipboard.writeText(skillBody(skill)); setState('done'); } catch { setState('failed'); } };
+  return (
+    <div className="mt-4 flex items-center justify-between gap-4 border-t border-line pt-4">
+      <p className="text-[12.5px] leading-5 text-muted" role="status">{state === 'done' ? 'Copied. Paste it into your AI chat.' : state === 'failed' ? 'Your browser blocked copying. Allow clipboard access and try again.' : 'Agents connected over MCP get the GameBoard guide by themselves. For an AI chat in the browser, copy it and paste it in.'}</p>
+      <button className="btn shrink-0" onClick={() => void copy()}>{state === 'done' ? <Check size={15} /> : <Copy size={15} />}Copy AI Guide</button>
+    </div>
+  );
+}
 function Dialog({ title, children, onClose, wide }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { ref.current!.showModal(); }, []);
@@ -302,7 +315,7 @@ export function Modals() {
   const run = (p: Promise<unknown>) => { setBusy(true); void p.then(close, (e: Error) => toast(e.message)).finally(() => setBusy(false)); };
   if (!modal) return null;
   if (modal === 'help') return (
-    <Dialog title="Shortcuts" onClose={close} wide><dl className="grid grid-cols-1 gap-x-6 gap-y-1.5 text-[13.5px] sm:grid-cols-2">{KEYS.map(([k, t]) => <div key={k} className="flex items-baseline gap-2"><dt className="shrink-0"><kbd>{k}</kbd></dt><dd className="leading-5 text-ink-2">{t}</dd></div>)}</dl></Dialog>
+    <Dialog title="Shortcuts" onClose={close} wide><dl className="grid grid-cols-1 gap-x-6 gap-y-1.5 text-[13.5px] sm:grid-cols-2">{KEYS.map(([k, t]) => <div key={k} className="flex items-baseline gap-2"><dt className="shrink-0"><kbd>{k}</kbd></dt><dd className="leading-5 text-ink-2">{t}</dd></div>)}</dl><CopyGuide /></Dialog>
   );
   if (modal === 'conflict') return (
     <Dialog title="Two versions of this workspace" onClose={close}>
@@ -325,6 +338,7 @@ export function Modals() {
           : <button className="btn" onClick={disconnectBridge}>{bridge === 'connecting' ? 'Cancel' : 'Disconnect'}</button>}
       </div>
       {bridge === 'offline' && <p className="mt-3 text-[12.5px] leading-5 text-muted">Your browser may ask permission to reach devices on your local network. Works best in Chrome and Edge.</p>}
+      <CopyGuide />
     </Dialog>
   );
   return (

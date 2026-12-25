@@ -7,4 +7,5 @@ export * from './layout.ts';
 export * from './mutations.ts';
 export * from './ui.ts';
 export * from './flow.ts';
+export * from './guide.ts';
 export * from './seed.ts';

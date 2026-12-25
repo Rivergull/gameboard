@@ -85,6 +85,32 @@ After updating (`git pull`), run `npm run build` and restart the bridge. The app
 
 Things to ask: "Mock up a 16:9 HUD with an HP bar bound to player_hp", "Look at my Upgrades board and price each tier", "What happens to seconds_to_learn if the rate bonus is 35%? Don't save it", "Add these sprites from ~/art and line them up".
 
+## Teach Your AI to Use GameBoard
+
+Every connected agent learns GameBoard by itself. On connecting, the MCP server sends a short set of rules, and the `get_gameboard_guide` tool gives the full guide: card types, formulas, layout and screen mockups. Clients that support them also get MCP resources (`gameboard://skill/overview`, `/formulas`, `/ui-mockups`) and a `gameboard_guide` prompt, which some show as a slash command.
+
+You can also install the guide as a skill, so your agent knows GameBoard in every project:
+
+```bash
+npm run install-skill
+```
+
+For one agent only:
+
+```bash
+npm run install-skill -- --agy
+```
+
+```bash
+npm run install-skill -- --claude
+```
+
+It copies to `~/.gemini/config/skills/gameboard/` for Antigravity (and `~/.agents/skills/gameboard/` if you have a `.agents` folder), and to `~/.claude/skills/gameboard/` for Claude Code. Run it again after `git pull`. Agents opened inside this folder find the skill without installing.
+
+For an AI chat in the browser, press **Copy AI Guide** under Help (`?`) or in the Bridge dialog and paste it in.
+
+To change what agents are told, edit [skills/gameboard](skills/gameboard/SKILL.md). Everything above reads from there. The bridge picks up edits right away; the button needs `npm run build`, and installed copies need the command again.
+
 ## Value Boxes
 
 Double-click a box, or select it and start typing.

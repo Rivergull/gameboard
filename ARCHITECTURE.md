@@ -4,6 +4,7 @@
 shared/   Types and Zod schemas, formula engine, change ops, board mutations, layout. No I/O.
 web/      Vite + React 19 single-page app. Works alone from static hosting.
 bridge/   Local server: files, WebSocket sync, MCP over stdio and HTTP, Playwright screenshots.
+skills/   The guide for AI agents. The only copy of that text.
 workspace/  Your boards as files (created by the bridge).
 ```
 
@@ -68,9 +69,11 @@ Direct edits to the JSON files are noticed within a second. A file that does not
 
 ## MCP tools
 
-`list_boards` `get_board` `create_board` `rename_board` `move_board` `delete_board` `add_cards` `update_cards` `move_cards` `delete_cards` `add_image` `add_connectors` `update_connector` `delete_connectors` `arrange_cards` `align_and_layout` `evaluate_formulas` `screenshot_board` `check_flow` `list_history` `revert_snapshot`
+`list_boards` `get_board` `create_board` `rename_board` `move_board` `delete_board` `add_cards` `update_cards` `move_cards` `delete_cards` `add_image` `add_connectors` `update_connector` `delete_connectors` `arrange_cards` `align_and_layout` `evaluate_formulas` `screenshot_board` `check_flow` `list_history` `revert_snapshot` `get_gameboard_guide`
 
 Each call is one history entry. Locked cards are refused by the update, move, delete and layout tools. `screenshot_board` opens `/?capture=1&board=<id>` (plus `&frame=<id>` for one screen), waits for layout and images, and returns the PNG path with every card's pixel position. In `revert_snapshot`, `change` undoes one entry and `restore` returns to just before it.
+
+**Agent guide.** `skills/gameboard/` feeds every channel. `bridge/src/guide.ts` reads it on each request for the server `instructions` (the "Essentials" section of SKILL.md), `get_gameboard_guide`, the `gameboard://skill/*` resources and the `gameboard_guide` prompt. The web app inlines SKILL.md at build time for its copy button, and `scripts/install-skill.mjs` copies the folder. `.claude/skills/` and `.agents/skills/` hold pointers to it. Tests compare the guide with the real tools, card types, colors, icons, functions and sizes, and run its JSON examples, so a new feature that is missing from the guide fails the build. Keep the headings "Essentials" and "Layout and spacing", which are looked up by name.
 
 ## Security
 

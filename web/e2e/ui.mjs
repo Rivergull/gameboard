@@ -306,6 +306,19 @@ await step('images from disk drop and paste; copy and paste of a formula cluster
   const copy = Object.values((await saved(p)).home.cards).find((c) => c.key === 'final_damage_2');
   assert.equal(copy.expr, '=base_damage_2 * damage_mult_2');
 });
+await step('Copy AI Guide copies the skill from Help and from the Bridge dialog', async () => {
+  const want = readFileSync(join(root, 'skills/gameboard/SKILL.md'), 'utf8').replace(/\r\n/g, '\n').split('\n---\n').slice(1).join('\n---\n').trim();
+  for (const [name, opener] of [['help', p.getByLabel('Shortcuts')], ['bridge', p.getByTestId('bridge-badge')]]) {
+    await p.evaluate(() => navigator.clipboard.writeText('empty'));
+    await opener.click();
+    await p.getByRole('button', { name: 'Copy AI Guide' }).click();
+    await p.getByText('Copied. Paste it').waitFor();
+    assert.equal(await p.evaluate(() => navigator.clipboard.readText()), want);
+    if (shots) await p.screenshot({ path: join(shots, `guide-${name}.png`) });
+    await p.getByRole('dialog').getByLabel('Close').click();
+  }
+});
+
 await step('wheel zooms at the cursor, space-drag pans, G toggles the grid, dark mode', async () => {
   await p.mouse.click(EMPTY.x, 860); 
   const at = async () => p.evaluate(() => document.getElementById('world').style.transform);

@@ -1,10 +1,11 @@
-import { spawn, type ChildProcess } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { BoardIconSchema, ColorSchema, FRAME_PRESETS, FUNCTIONS, UI_DEFAULTS } from '@gameboard/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 
@@ -15,6 +16,7 @@ const dir = mkdtempSync(join(tmpdir(), 'gameboard-'));
 const env = { ...(process.env as Record<string, string>), GAMEBOARD_PORT: String(port), GAMEBOARD_WORKSPACE: dir, GAMEBOARD_ORIGINS: 'https://me.github.io' };
 let bridge: ChildProcess;
 
+const CARD_TYPES = ['note', 'image', 'board', 'column', 'checklist', 'value', 'frame', 'ui'];
 type Out = Record<string, any>;
 const caller = (c: Client) => async (name: string, args: Out = {}): Promise<Out> => {
   const r = await c.callTool({ name, arguments: args });
@@ -31,13 +33,112 @@ describe('stdio without a running bridge', () => {
   it('works on the files directly', async () => {
     const c = await stdio(), call = caller(c);
     const tools = (await c.listTools()).tools.map((t) => t.name);
-    expect(tools).toHaveLength(21);
+    expect(tools).toHaveLength(22);
     const tree = await call('list_boards');
     expect(tree.root.children[0].slug).toBe('upgrades');
     const b = await call('get_board');
     expect(b.cards.find((x: Out) => x.id === 'v_final')).toMatchObject({ value: 65, display: '65 DMG' });
     expect(existsSync(b.cards.find((x: Out) => x.id === 'i_tcell').imagePath)).toBe(true);
     await c.close();
+  });
+});
+
+const skill = (f: string) => readFileSync(join(root, 'skills/gameboard', f), 'utf8').replace(/\r\n/g, '\n');
+const skillFiles = ['SKILL.md', 'references/formulas.md', 'references/ui-mockups.md'];
+
+describe('AI guide', () => {
+  let c: Client;
+  beforeAll(async () => { c = await stdio(); });
+  afterAll(() => c.close());
+  const text = async (topic?: string) => ((await c.callTool({ name: 'get_gameboard_guide', arguments: topic ? { topic } : {} })).content as { text: string }[])[0]!.text;
+
+  it('serves every channel from skills/gameboard', async () => {
+    const [main, formulas, ui] = skillFiles.map(skill) as [string, string, string];
+    const intro = c.getInstructions()!, body = main.split('\n---\n').slice(1).join('\n---\n').trim();
+    expect(intro.length).toBeGreaterThan(500);
+    expect(main).toContain(intro);
+    expect(intro).toContain('get_gameboard_guide');
+    expect(await text()).toBe(body);
+    expect(await text('overview')).toBe(body);
+    expect(await text('formulas')).toBe(formulas.trim());
+    expect(await text('ui_mockups')).toBe(ui.trim());
+    const layout = await text('layout');
+    expect(layout).toContain('Unsorted');
+    expect(main).toContain(layout.split('\n').slice(2).join('\n'));
+    expect(await text('all')).toBe([body, formulas.trim(), ui.trim()].join('\n\n'));
+
+    expect((await c.listTools()).tools.find((t) => t.name === 'get_gameboard_guide')!.annotations).toMatchObject({ readOnlyHint: true, idempotentHint: true });
+    const uris = (await c.listResources()).resources.map((r) => r.uri);
+    expect(uris.sort()).toEqual(['gameboard://skill/formulas', 'gameboard://skill/overview', 'gameboard://skill/ui-mockups']);
+    for (const [uri, want] of [['overview', body], ['formulas', formulas.trim()], ['ui-mockups', ui.trim()]]) {
+      expect((await c.readResource({ uri: `gameboard://skill/${uri}` })).contents[0]).toMatchObject({ mimeType: 'text/markdown', text: want });
+    }
+    expect((await c.listPrompts()).prompts.map((p) => p.name)).toEqual(['gameboard_guide']);
+    expect(((await c.getPrompt({ name: 'gameboard_guide' })).messages[0]!.content as { text: string }).text).toContain(body);
+    expect(((await c.getPrompt({ name: 'gameboard_guide', arguments: { topic: 'formulas' } })).messages[0]!.content as { text: string }).text).toContain(formulas.trim());
+  });
+
+  it('stays within the limits clients set', () => {
+    const main = skill('SKILL.md'), description = /^description: "(.*)"$/m.exec(main)![1]!;
+    expect(main).toMatch(/^---\nname: gameboard\n/);
+    expect(description.length).toBeLessThan(1024);
+    expect(main.split('\n').length).toBeLessThan(350);
+    expect(c.getInstructions()!.length).toBeLessThan(2048);
+    for (const d of ['.claude', '.agents']) expect(readFileSync(join(root, d, 'skills/gameboard/SKILL.md'), 'utf8')).toContain(description);
+  });
+
+  it('names everything that exists, and nothing that does not', async () => {
+    const all = skillFiles.map(skill).join('\n'), main = skill('SKILL.md'), tools = (await c.listTools()).tools.map((t) => t.name);
+    const table = main.split('## All tools')[1]!.split('\n').filter((l) => l.startsWith('|')).join('');
+    expect([...table.matchAll(/`(\w+)`/g)].map((m) => m[1]).sort()).toEqual(tools.sort());
+    for (const t of CARD_TYPES) expect(main).toContain(`| \`${t}\` |`);
+    for (const x of [...ColorSchema.options, ...BoardIconSchema.options]) expect(main).toContain(x);
+    for (const f of Object.keys(FUNCTIONS)) expect(all).toContain(f);
+    for (const p of FRAME_PRESETS) expect(all).toContain(`| \`${p.id}\` | ${p.w}×${p.h} |`);
+    for (const [k, d] of Object.entries(UI_DEFAULTS)) expect(all).toContain(`| \`${k}\` | ${d.w}×${d.h} |`);
+  });
+
+  it('has examples that work', async () => {
+    const call = caller(c), board = await call('create_board', { title: 'Guide examples' });
+    const examples = skillFiles.flatMap((f) => [...skill(f).matchAll(/^```json (\w+)\n([\s\S]*?)^```/gm)]);
+    expect(examples.length).toBeGreaterThan(7);
+    for (const [, tool, json] of examples) {
+      if (tool === 'screenshot_board') continue; // needs a browser; the bridge tests below cover it
+      const r = await call(tool!, JSON.parse(json!.replaceAll('"home"', JSON.stringify(board.boardId))));
+      expect(JSON.stringify(r)).not.toMatch(/"error"|unknownOverrides/);
+      if (tool === 'check_flow') expect(r).toMatchObject({ unreachable: [], deadEnds: [], noWayBack: [], ignoredConnectors: [] });
+    }
+    const cards = (await call('get_board', { boardId: board.boardId })).cards as Out[];
+    expect(cards.find((x) => x.id === 'enemy_ttk')).toMatchObject({ display: '3.4 sec' });
+    expect(cards.find((x) => x.id === 'bonus_total')).toMatchObject({ display: '25%' });
+    await call('delete_board', { boardId: board.boardId });
+  });
+});
+
+describe('install-skill', () => {
+  const home = mkdtempSync(join(tmpdir(), 'gameboard-home-'));
+  afterAll(() => rmSync(home, { recursive: true, force: true }));
+  const run = (...args: string[]) => spawnSync(process.execPath, [join(root, 'scripts/install-skill.mjs'), ...args], { env: { ...process.env, HOME: home, USERPROFILE: home }, encoding: 'utf8' });
+  const claude = join(home, '.claude/skills/gameboard'), agy = join(home, '.gemini/config/skills/gameboard'), agents = join(home, '.agents/skills/gameboard');
+  const same = (dir: string) => { for (const f of skillFiles) expect(readFileSync(join(dir, f), 'utf8')).toBe(readFileSync(join(root, 'skills/gameboard', f), 'utf8')); };
+
+  it('installs for one agent or all, replaces old copies, and leaves strangers alone', () => {
+    expect(run('--claude').stdout).toContain(claude);
+    same(claude);
+    expect(existsSync(agy)).toBe(false);
+
+    writeFileSync(join(claude, 'old.md'), 'left over');
+    mkdirSync(join(home, '.agents'));
+    const r = run();
+    expect(r.status).toBe(0);
+    for (const d of [claude, agy, agents]) { expect(r.stdout).toContain(d); same(d); }
+    expect(existsSync(join(claude, 'old.md'))).toBe(false);
+
+    writeFileSync(join(agy, 'SKILL.md'), '---\nname: my-own\n---\n');
+    const blocked = run('--agy');
+    expect(blocked.status).toBe(1);
+    expect(readFileSync(join(agy, 'SKILL.md'), 'utf8')).toContain('my-own');
+    expect(run('--nope').status).toBe(1);
   });
 });
 
