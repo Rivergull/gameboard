@@ -19,13 +19,21 @@ export const pastePoint = () => {
   return toWorld(inside ? pointer.x : r.left + r.width / 2, inside ? pointer.y : r.top + r.height / 2);
 };
 
+/** Cards that stand on their own in a clip, not inside a copied column or frame. */
+const tops = (clip: Clip) => { const held = new Set(clip.cards.map((c) => c.id)); return clip.cards.filter((c) => !c.columnId && !(c.frameId && held.has(c.frameId))); };
+/** A fresh copy should be movable straight away. What is locked inside a copied frame stays locked. */
+const unlockTops = (clip: Clip) => tops(clip).forEach((c) => { delete c.locked; });
+
 export function duplicate(ids: string[]): void {
   const { ws, boardId } = get();
   const clip = copyCards(ws, boardId, ids);
   // Copies of cards inside a column land beside it.
   for (const c of clip.cards) if (!c.columnId) { const r = rectOf(c.id); if (r) { c.x = r.x; c.y = r.y; c.w = r.w; } }
+  // A whole screen is copied beside itself, ready to become the next one in the flow.
+  const only = ids.length === 1 ? ws.boards[boardId]!.cards[ids[0]!] : undefined, screen = only?.type === 'frame' && !only.frameId;
+  unlockTops(clip);
   let made: string[] = [];
-  mutate('Duplicated', (d) => { made = pasteClip(d, boardId, clip, { dx: 28, dy: 28 }); });
+  mutate('Duplicated', (d) => { made = pasteClip(d, boardId, clip, screen ? { dx: only.w + 80, dy: 0 } : { dx: 28, dy: 28 }); });
   set({ sel: made, selConn: null });
 }
 
@@ -48,7 +56,8 @@ function onPaste(e: ClipboardEvent): void {
   if (!text.startsWith(MARK)) return createAt('note', at, null, text);
   let clip: Clip;
   try { clip = ClipSchema.parse(JSON.parse(text.slice(MARK.length))); } catch { return; }
-  const box = unionRect(clip.cards.filter((c) => !c.columnId).map((c): Rect => ({ x: c.x, y: c.y, w: c.w, h: 0 })));
+  unlockTops(clip);
+  const box = unionRect(tops(clip).map((c): Rect => ({ x: c.x, y: c.y, w: c.w, h: 0 })));
   if (!box) return;
   const { boardId, ws } = get();
   clip.boards = clip.boards.filter((b) => !!b.id);

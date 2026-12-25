@@ -12,6 +12,9 @@
   --solid-white: #ffffff; --solid-slate: #8a93a6; --solid-red: #ee8a7d; --solid-orange: #f4b26a; --solid-yellow: #f3d765; --solid-lime: #cfe39a; --solid-green: #8fd3a0; --solid-teal: #84cfcb; --solid-blue: #8db6f0; --solid-violet: #b7a2ee; --solid-pink: #eea3c6;
   --ink-white: #262b3a; --ink-slate: #ffffff; --ink-red: #5b1a12; --ink-orange: #5a3208; --ink-yellow: #524206; --ink-lime: #1c4a63; --ink-green: #0f4a26; --ink-teal: #0d4644; --ink-blue: #123a76; --ink-violet: #3a2380; --ink-pink: #6b1c45;
   --line-white: #353c4f; --line-slate: #7b8498; --line-red: #d4503f; --line-orange: #d9821f; --line-yellow: #c2a00e; --line-lime: #86a821; --line-green: #2f9d57; --line-teal: #1d9a94; --line-blue: #3b78d8; --line-violet: #7d5bd6; --line-pink: #cf4f8c;
+  --solid-black: #1b1f2a; --ink-black: #ffffff;
+  /* text on a mockup: white and black are literal, so they work on top of screenshots */
+  --text-white: #ffffff; --text-black: #14171f; --text-slate: var(--line-slate); --text-red: var(--line-red); --text-orange: var(--line-orange); --text-yellow: var(--line-yellow); --text-lime: var(--line-lime); --text-green: var(--line-green); --text-teal: var(--line-teal); --text-blue: var(--line-blue); --text-violet: var(--line-violet); --text-pink: var(--line-pink);
 }
 .dark {
   color-scheme: dark;
@@ -87,6 +90,31 @@
   .panning .viewport, .panning .viewport * { cursor: grabbing !important; }
   .splitting, .splitting * { cursor: col-resize !important; user-select: none; }
   .connecting, .connecting * { cursor: crosshair !important; }
+
+  .card.is-locked.is-selected::after { border-style: dashed; }
+  /* the cut-off part of a card must not catch clicks either */
+  .card.is-clipped { pointer-events: none; } .card.is-clipped > * { pointer-events: auto; }
+
+  /* screens and interface elements */
+  .frame-face { position: relative; background: var(--card); box-shadow: 0 0 0 calc(1px * var(--iz, 1)) color-mix(in srgb, var(--ink) 22%, transparent), var(--shadow-card); }
+  .frame-face.is-into { box-shadow: 0 0 0 calc(2px * var(--iz, 1)) var(--accent), var(--shadow-card); }
+  .frame-label { position: absolute; left: 0; bottom: 100%; display: flex; max-width: 100%; gap: .6em; padding-bottom: .45em; font-size: calc(12.5px * var(--iz, 1)); line-height: 1.4; font-weight: 600; white-space: nowrap; }
+  /* the name of a popup would cover the screen behind it, so it only shows when pointed at */
+  .frame-label.is-nested:not(.is-editing) { opacity: 0; } .card:hover > div > .frame-face > .frame-label.is-nested, .card.is-selected .frame-label.is-nested { opacity: 1; }
+  .capture .frame-label.is-nested { display: none; }
+  .capture .frame-label { font-size: min(calc(12.5px * var(--iz, 1)), 26px); }
+  .safe-area { position: absolute; inset: 5%; border: calc(1.25px * var(--iz, 1)) dashed color-mix(in srgb, var(--guide) 75%, transparent); pointer-events: none; }
+  .ui-el { position: relative; width: 100%; overflow: hidden; line-height: 1.3; }
+  .ui-center { display: flex; align-items: center; justify-content: center; padding: 0 .5em; white-space: nowrap; }
+  .ui-panel { background: color-mix(in srgb, var(--ink) 8%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 18%, transparent); text-align: center; }
+  .ui-title { padding: .7em .9em; font-weight: 650; }
+  .ui-button { font-weight: 600; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .14); } .ui-button.is-disabled { opacity: .45; filter: grayscale(1); }
+  .ui-badge { font-weight: 650; }
+  .ui-text { display: flex; flex-direction: column; justify-content: center; overflow: visible; font-weight: 500; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .ui-bar { background: color-mix(in srgb, var(--ink) 20%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .ui-fill { position: absolute; inset: 0 auto 0 0; transition: width .18s; }
+  .ui-error { color: var(--bad); font-weight: 600; }
+  .ui-el .value-token { pointer-events: none; } .ui-el .value-token:not(.value-token-bad) { padding: 0; background: none; font-weight: inherit; }
 
   .handle { position: absolute; width: calc(10px * var(--iz)); height: calc(10px * var(--iz)); background: var(--surface); border: calc(1.5px * var(--iz)) solid var(--accent); border-radius: calc(2px * var(--iz)); z-index: 4; }
   .handle-nw { left: calc(-7px * var(--iz)); top: calc(-7px * var(--iz)); cursor: nwse-resize; } .handle-se { right: calc(-7px * var(--iz)); bottom: calc(-7px * var(--iz)); cursor: nwse-resize; }

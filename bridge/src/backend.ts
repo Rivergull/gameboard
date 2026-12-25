@@ -1,6 +1,6 @@
 import type { Server } from 'node:http';
 import { join } from 'node:path';
-import { WorkspaceSchema, assetFile, type Asset, type Op, type Workspace } from '@gameboard/shared';
+import { FORMAT, WorkspaceSchema, assetFile, type Asset, type Op, type Workspace } from '@gameboard/shared';
 import { HOST, log, PORT } from './config.ts';
 import { screenshot, type Shot, type ShotOptions } from './screenshot.ts';
 import { WorkspaceStore, type HistoryEntry } from './store.ts';
@@ -61,12 +61,15 @@ export function autoBackend(dir: string, serve: (s: WorkspaceStore) => Promise<{
   let store: WorkspaceStore | null = null, own: Promise<{ origin: string }> | null = null;
   const base = `http://${HOST}:${PORT}`;
   const pick = async (): Promise<Backend> => {
+    let old = false;
     try {
       const r = await fetch(`${base}/api/health`, { signal: AbortSignal.timeout(800) });
-      const h = await r.json() as { app?: string; dir?: string };
-      if (h.app === 'gameboard' && h.dir === dir) return new HttpBackend(dir, base);
-      log(`Port ${PORT} is used by something else or another workspace, so editing files directly.`);
+      const h = await r.json() as { app?: string; dir?: string; format?: number };
+      old = h.app === 'gameboard' && h.dir === dir && (h.format ?? 1) < FORMAT;
+      if (h.app === 'gameboard' && h.dir === dir && !old) return new HttpBackend(dir, base);
+      if (!old) log(`Port ${PORT} is used by something else or another workspace, so editing files directly.`);
     } catch { /* bridge not running */ }
+    if (old) throw new Error('The running GameBoard bridge is an older version. Ask the person to stop it and run "npm run bridge" again.');
     store ??= new WorkspaceStore(dir);
     return new LocalBackend(store, async () => (await (own ??= serve(store!).catch((e) => { own = null; throw e; }))).origin);
   };

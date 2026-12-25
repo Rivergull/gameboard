@@ -1,8 +1,9 @@
 import { produce, setAutoFreeze } from 'immer';
 import { parseCached, rewriteExprRefs, rewriteTextRefs } from './formula.ts';
 import { indexNames, type NameIndex } from './compute.ts';
-import { columnChildren } from './layout.ts';
-import type { Board, BoardCard, Card, Connector, Endpoint, Workspace } from './types.ts';
+import { cardRect, columnChildren, frameAt, framesOf, isPlaced, overlaps, siblingsOf, unionRect } from './layout.ts';
+import type { Board, BoardCard, Card, Connector, Endpoint, Rect, UiCard, Workspace } from './types.ts';
+import { UI_DEFAULTS } from './ui.ts';
 import { slugify, uid, uniqueName } from './util.ts';
 
 setAutoFreeze(false);
@@ -23,7 +24,11 @@ export function transact(ws: Workspace, recipe: (d: Workspace) => void): Workspa
 
 const nameMap = (ws: Workspace) => {
   const m = new Map<string, string>();
-  for (const b of Object.values(ws.boards)) for (const c of Object.values(b.cards)) if (c.type === 'value') m.set(c.id, `${b.id}|${b.slug}.${c.key}`);
+  for (const b of Object.values(ws.boards)) for (const c of Object.values(b.cards)) {
+    if (c.type === 'value') m.set(c.id, `${b.id}|${b.slug}.${c.key}`);
+    // Notes and interface elements only read names, so for them just the board matters.
+    else if (c.type === 'note' || c.type === 'ui') m.set(c.id, b.id);
+  }
   return m;
 };
 function namesChanged(a: Workspace, b: Workspace): boolean {
@@ -39,11 +44,17 @@ const nameFrom = (ws: Workspace, names: NameIndex, boardId: string, targetId: st
   return home.id === boardId ? key : `${home.slug}.${key}`;
 };
 
+const UI_EXPRS = ['value', 'max', 'disabledWhen'] as const;
+const renameUi = (c: UiCard, rename: (name: string) => string): void => {
+  c.text = rewriteTextRefs(c.text, rename);
+  for (const k of UI_EXPRS) if (c[k]) c[k] = rewriteExprRefs(c[k]!, rename);
+};
+
 /** Like Excel: rename or move a cell and everything that pointed at it still does. */
 function fixRefs(before: Workspace, after: Workspace, d: Workspace): void {
   const was = indexNames(before), now = indexNames(after);
   for (const b of Object.values(after.boards)) for (const c of Object.values(b.cards)) {
-    if (c.type !== 'value' && c.type !== 'note') continue;
+    if (c.type !== 'value' && c.type !== 'note' && c.type !== 'ui') continue;
     const oldHome = Object.values(before.boards).find((x) => x.cards[c.id]);
     const old = oldHome?.cards[c.id];
     if (!old || !oldHome) continue;
@@ -55,6 +66,7 @@ function fixRefs(before: Workspace, after: Workspace, d: Workspace): void {
     const dc = d.boards[b.id]!.cards[c.id]!;
     if (dc.type === 'value' && old.type === 'value' && old.expr === dc.expr) dc.expr = rewriteExprRefs(dc.expr, rename);
     else if (dc.type === 'note' && old.type === 'note' && old.text === dc.text) dc.text = rewriteTextRefs(dc.text, rename);
+    else if (dc.type === 'ui' && old.type === 'ui' && old.text === dc.text && UI_EXPRS.every((k) => old[k] === dc[k])) renameUi(dc, rename);
   }
 }
 
@@ -99,7 +111,7 @@ export const keysOn = (b: Board, except?: string) =>
   new Set(Object.values(b.cards).flatMap((c) => (c.type === 'value' && c.id !== except ? [c.key] : [])));
 export const slugsIn = (ws: Workspace, except?: string) => new Set(Object.values(ws.boards).filter((b) => b.id !== except).map((b) => b.slug));
 
-export const DEFAULT_W: Record<Card['type'], number> = { note: 240, image: 200, board: 140, column: 280, checklist: 250, value: 180 };
+export const DEFAULT_W: Record<Card['type'], number> = { note: 240, image: 200, board: 140, column: 280, checklist: 250, value: 180, frame: 1280, ui: 160 };
 
 type Loose<T> = T extends unknown ? Partial<T> & { type: Card['type'] } : never;
 export type CardInput = Loose<Card>;
@@ -109,17 +121,20 @@ export function newCard(input: CardInput): Card {
   const extra = {
     note: { text: '' }, image: { caption: '', frameless: false, assetId: '' }, board: { boardId: '' }, column: { title: 'Column', collapsed: false },
     checklist: { title: 'To-do', items: [] }, value: { label: 'Value', key: '', expr: '' },
+    frame: { title: 'Screen', h: 720 }, ui: { kind: 'panel', text: '' },
   }[input.type];
-  return { ...base, ...extra, ...input } as Card;
+  const kind = input.type === 'ui' ? UI_DEFAULTS[(input as Partial<UiCard>).kind ?? 'panel'] : undefined;
+  const sized = kind && { w: kind.w, h: kind.h, text: kind.text, ...(kind.value ? { value: kind.value } : {}) };
+  return { ...base, ...extra, ...sized, ...input } as Card;
 }
 
-const topZ = (b: Board) => Object.values(b.cards).reduce((m, c) => Math.max(m, c.z ?? 0), 0) + 1;
+export const topZ = (b: Board) => Object.values(b.cards).reduce((m, c) => Math.max(m, c.z ?? 0), 0) + 1;
 
 export function putCard(ws: Workspace, boardId: string, input: CardInput): Card {
   const b = ws.boards[boardId]!;
   const c = newCard(input);
   if (c.type === 'value') c.key = uniqueName(slugify(c.key || c.label), keysOn(b));
-  if (c.type !== 'column') c.z ??= topZ(b);
+  c.z ??= topZ(b);
   if (c.columnId && c.order === undefined) c.order = nextOrder(b, c.columnId);
   b.cards[c.id] = c;
   return c;
@@ -167,11 +182,25 @@ export const descendants = (ws: Workspace, boardId: string): string[] => {
   return out;
 };
 
-/** Include column children whenever their column is included. */
+/** Include everything held by an included column or frame. */
 export const withChildren = (b: Board, ids: Iterable<string>): string[] => {
   const s = new Set(ids);
-  for (const c of Object.values(b.cards)) if (c.columnId && s.has(c.columnId)) s.add(c.id);
+  for (let n = -1; n !== s.size;) {
+    n = s.size;
+    for (const c of Object.values(b.cards)) if ((c.columnId && s.has(c.columnId)) || (c.frameId && s.has(c.frameId))) s.add(c.id);
+  }
   return [...s].filter((id) => b.cards[id]);
+};
+
+/** Leave out cards whose column or frame is in the list too, since those come along by themselves. */
+export const topLevel = (b: Board, ids: Iterable<string>): string[] => {
+  const s = new Set(ids);
+  return [...s].filter((id) => {
+    const c = b.cards[id];
+    if (!c || (c.columnId && s.has(c.columnId))) return false;
+    const home = c.columnId ? b.cards[c.columnId] ?? c : c;
+    return !framesOf(b, home).some((f) => s.has(f.id));
+  });
 };
 
 export function removeCards(ws: Workspace, boardId: string, ids: string[]): void {
@@ -193,7 +222,8 @@ export function moveToBoard(ws: Workspace, fromId: string, toId: string, ids: st
   const a = ws.boards[fromId], b = ws.boards[toId];
   if (!a || !b || fromId === toId) return ids;
   const refused: string[] = [];
-  const all = withChildren(a, ids).filter((id) => {
+  const z0 = (id: string) => a.cards[id]!.z ?? 0;
+  const all = withChildren(a, ids).sort((p, q) => z0(p) - z0(q)).filter((id) => {
     const c = a.cards[id]!;
     const bad = c.type === 'board' && descendants(ws, c.boardId).includes(toId);
     if (bad) refused.push(id);
@@ -209,14 +239,21 @@ export function moveToBoard(ws: Workspace, fromId: string, toId: string, ids: st
     const c = { ...a.cards[id]! } as Card;
     delete a.cards[id];
     if (c.columnId && !set.has(c.columnId)) { delete c.columnId; delete c.order; }
+    if (c.frameId && !set.has(c.frameId)) delete c.frameId;
     if (c.type === 'value') c.key = uniqueName(c.key, keysOn(b));
     if (c.type === 'board') ws.boards[c.boardId]!.parentBoardId = toId;
     if (!c.columnId) {
-      if (place === 'unsorted') c.unsorted = true;
+      if (place === 'unsorted') { if (!c.frameId) { c.unsorted = true; delete c.groupId; } }
       else { delete c.unsorted; c.x += place.dx; c.y += place.dy; }
     }
-    if (c.type !== 'column') c.z = z++;
+    c.z = z++;
     b.cards[id] = c;
+  }
+  // A board tile that had to stay behind may have lost the column or frame around it.
+  for (const id of refused) {
+    const c = a.cards[id]!;
+    if (c.columnId && !a.cards[c.columnId]) { delete c.columnId; delete c.order; }
+    if (c.frameId && !a.cards[c.frameId]) delete c.frameId;
   }
   pruneLinks(a);
   return refused;
@@ -225,7 +262,7 @@ export function moveToBoard(ws: Workspace, fromId: string, toId: string, ids: st
 /** Insert cards into a column at an index among its current children. */
 export function intoColumn(ws: Workspace, boardId: string, ids: string[], columnId: string, index = Infinity): void {
   const b = ws.boards[boardId]!;
-  const moving = ids.map((id) => b.cards[id]).filter((c): c is Card => !!c && c.type !== 'column' && c.id !== columnId);
+  const moving = ids.map((id) => b.cards[id]).filter((c): c is Card => !!c && c.type !== 'column' && c.type !== 'frame' && c.id !== columnId);
   const set = new Set(moving.map((c) => c.id));
   const kids = columnChildren(b, columnId);
   const at = kids.slice(0, index).filter((c) => !set.has(c.id)).length;
@@ -236,15 +273,94 @@ export function intoColumn(ws: Workspace, boardId: string, ids: string[], column
     d.columnId = columnId;
     d.order = i + 1;
     delete d.unsorted;
+    if (set.has(c.id)) { delete d.frameId; delete d.groupId; }
   });
 }
 
+/** Move a card to a spot on the canvas. A frame brings its contents. Call `settle` afterwards to update which frame it is in. */
 export function placeCard(b: Board, id: string, x: number, y: number): void {
   const c = b.cards[id];
   if (!c) return;
-  c.x = Math.round(x);
-  c.y = Math.round(y);
+  const dx = Math.round(x) - c.x, dy = Math.round(y) - c.y;
+  for (const k of c.type === 'frame' ? withChildren(b, [id]) : [id]) { const m = b.cards[k]!; if (k === id || !m.columnId) { m.x += dx; m.y += dy; } }
   delete c.columnId; delete c.order; delete c.unsorted;
+}
+export function toTray(b: Board, id: string): void {
+  const c = b.cards[id];
+  if (!c) return;
+  delete c.columnId; delete c.order; delete c.frameId; delete c.groupId;
+  c.unsorted = true;
+}
+
+/**
+ * Put moved cards in the frame under their centre, or take them out of the one they left. Groups go as
+ * one. With `keep`, a card stays in its frame while its centre is still inside, even under a popup.
+ */
+export function settle(b: Board, ids: string[], opts: { keep?: boolean; rect?: (id: string) => Rect | null } = {}): void {
+  const rect = opts.rect ?? ((id: string) => cardRect(b, b.cards[id]!));
+  const units = new Map<string, Card[]>();
+  for (const id of topLevel(b, ids)) {
+    const c = b.cards[id]!;
+    if (!isPlaced(b, c)) continue;
+    const u = units.get(c.groupId ?? id);
+    if (u) u.push(c); else units.set(c.groupId ?? id, [c]);
+  }
+  for (const cards of units.values()) {
+    const r = unionRect(cards.map((c) => rect(c.id)).filter((x): x is Rect => !!x));
+    if (!r) continue;
+    const home = cards[0]!.frameId ? b.cards[cards[0]!.frameId] : undefined, cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+    const stays = opts.keep !== false && home && cards.every((c) => c.frameId === home.id) && cx >= home.x && cx < home.x + home.w && cy >= home.y && cy < home.y + home.h;
+    const f = stays ? home : frameAt(b, r, new Set(withChildren(b, cards.map((c) => c.id))), cards.some((c) => c.type === 'frame'));
+    for (const c of cards.sort((p, q) => (p.z ?? 0) - (q.z ?? 0))) {
+      if (c.frameId === f?.id) continue;
+      if (f) c.frameId = f.id; else delete c.frameId;
+      c.z = topZ(b);
+    }
+  }
+}
+
+export type LayerMove = 'front' | 'forward' | 'backward' | 'back';
+/** Restack cards among their siblings, as one block. Single steps pass the next card they overlap, so every step is visible. */
+export function reorder(b: Board, ids: string[], how: LayerMove, rect = (id: string): Rect | null => cardRect(b, b.cards[id]!)): void {
+  const todo = new Set(topLevel(b, ids).filter((id) => isPlaced(b, b.cards[id]!)));
+  while (todo.size) {
+    const all = siblingsOf(b, b.cards[[...todo][0]!]!), mine = all.filter((c) => todo.has(c.id)), rest = all.filter((c) => !todo.has(c.id));
+    mine.forEach((c) => todo.delete(c.id));
+    const rects = mine.map((c) => rect(c.id)).filter((r): r is Rect => !!r);
+    const touches = (c: Card) => { const r = rect(c.id); return !!r && rects.some((m) => overlaps(m, r)); };
+    let at = how === 'back' ? 0 : rest.length;
+    if (how === 'forward') {
+      const above = all.slice(all.indexOf(mine[mine.length - 1]!) + 1), next = above.find(touches) ?? above[0];
+      if (next) at = rest.indexOf(next) + 1;
+    } else if (how === 'backward') {
+      const below = all.slice(0, all.indexOf(mine[0]!)), next = below.findLast(touches) ?? below[below.length - 1];
+      at = next ? rest.indexOf(next) : 0;
+    }
+    rest.splice(at, 0, ...mine);
+    if (rest.some((c, i) => c !== all[i])) rest.forEach((c, i) => { if (c.z !== i + 1) c.z = i + 1; });
+  }
+}
+/** True if a sibling in front covers part of this card. */
+export function isUnder(b: Board, id: string, rect: (id: string) => Rect | null): boolean {
+  const all = siblingsOf(b, b.cards[id]!), r = rect(id);
+  return !!r && all.slice(all.findIndex((c) => c.id === id) + 1).some((c) => { const o = rect(c.id); return !!o && overlaps(r, o); });
+}
+
+export const groupMembers = (b: Board, id: string): string[] => {
+  const c = b.cards[id];
+  return c?.groupId && isPlaced(b, c) ? Object.values(b.cards).filter((x) => x.groupId === c.groupId && isPlaced(b, x)).map((x) => x.id) : [id];
+};
+/** Every id plus the rest of its group. */
+export const withGroups = (b: Board, ids: Iterable<string>): string[] => [...new Set([...ids].flatMap((id) => groupMembers(b, id)))];
+export function groupCards(b: Board, ids: string[]): string | null {
+  const cards = topLevel(b, ids).map((id) => b.cards[id]!).filter((c) => isPlaced(b, c));
+  if (cards.length < 2) return null;
+  const g = uid('g');
+  for (const c of cards) c.groupId = g;
+  return g;
+}
+export function ungroupCards(b: Board, ids: string[]): void {
+  for (const id of withGroups(b, ids)) delete b.cards[id]?.groupId;
 }
 
 export function groupIntoColumn(ws: Workspace, boardId: string, ids: string[], at: { x: number; y: number }, title = 'Column'): Card {
@@ -301,7 +417,7 @@ export function copyCards(ws: Workspace, boardId: string, ids: string[]): Clip {
   const boards = all.flatMap((id) => { const c = b.cards[id]!; return c.type === 'board' ? descendants(ws, c.boardId).map((x) => ws.boards[x]!) : []; });
   return clone({
     srcSlug: b.slug,
-    cards: all.map((id) => { const c = { ...b.cards[id]! } as Card; if (c.columnId && !set.has(c.columnId)) { delete c.columnId; delete c.order; } return c; }),
+    cards: all.map((id) => { const c = { ...b.cards[id]! } as Card; if (c.columnId && !set.has(c.columnId)) { delete c.columnId; delete c.order; } if (c.frameId && !set.has(c.frameId)) delete c.frameId; return c; }),
     connectors: Object.values(b.connectors).filter((k) => { const f = cardOf(k.from), t = cardOf(k.to); return f && t && set.has(f) && set.has(t); }),
     boards,
   });
@@ -311,6 +427,7 @@ export function copyCards(ws: Workspace, boardId: string, ids: string[]): Clip {
 export function pasteClip(ws: Workspace, boardId: string, clip: Clip, offset: { dx: number; dy: number }): string[] {
   const dst = ws.boards[boardId]!;
   const ids = new Map<string, string>(), boardIds = new Map<string, string>(), slugs = new Map<string, string>(), keys = new Map<string, string>();
+  const groups = new Map<string, string>();
   const taken = slugsIn(ws), takenKeys = keysOn(dst);
   for (const c of clip.cards) {
     ids.set(c.id, uid('c'));
@@ -336,9 +453,12 @@ export function pasteClip(ws: Workspace, boardId: string, clip: Clip, offset: { 
     const n = clone(c);
     n.id = ids.get(c.id)!;
     if (n.columnId) n.columnId = ids.get(n.columnId);
+    if (n.frameId) { const f = ids.get(n.frameId); if (f) n.frameId = f; else delete n.frameId; }
+    if (n.groupId) { if (!groups.has(n.groupId)) groups.set(n.groupId, uid('g')); n.groupId = groups.get(n.groupId)!; }
     if (n.type === 'board') n.boardId = boardIds.get(n.boardId) ?? n.boardId;
     if (n.type === 'value') { if (top) n.key = keys.get(n.key)!; n.expr = rewriteExprRefs(n.expr, rename(top)); }
     if (n.type === 'note') n.text = rewriteTextRefs(n.text, rename(top));
+    if (n.type === 'ui') renameUi(n, rename(top));
     return n;
   };
   const relink = (k: Connector): Connector => {
@@ -356,15 +476,17 @@ export function pasteClip(ws: Workspace, boardId: string, clip: Clip, offset: { 
     };
   }
   let z = topZ(dst);
-  for (const c of clip.cards) {
+  for (const c of [...clip.cards].sort((p, q) => (p.z ?? 0) - (q.z ?? 0))) {
     const n = remap(c, true);
     n.x += offset.dx; n.y += offset.dy;
     delete n.unsorted;
-    if (n.type !== 'column') n.z = z++;
+    n.z = z++;
     dst.cards[n.id] = n;
   }
   for (const k of clip.connectors.map(relink)) dst.connectors[k.id] = k;
-  return clip.cards.filter((c) => !c.columnId).map((c) => ids.get(c.id)!);
+  const made = clip.cards.filter((c) => !c.columnId && !(c.frameId && ids.has(c.frameId))).map((c) => ids.get(c.id)!);
+  settle(dst, made);
+  return made;
 }
 
 /** Bring another workspace in as a sub-board of `parentId`. */
@@ -396,7 +518,8 @@ export function normalizeWorkspace(input: Workspace): Workspace {
       for (const [cid, c] of Object.entries(b.cards)) {
         c.id = cid;
         if (c.columnId && b.cards[c.columnId]?.type !== 'column') { delete c.columnId; delete c.order; }
-        if (c.type === 'column') { delete c.columnId; delete c.order; }
+        if (c.type === 'column' || c.type === 'frame') { delete c.columnId; delete c.order; }
+        if (c.frameId && (c.columnId || c.unsorted || b.cards[c.frameId]?.type !== 'frame' || framesOf(b, c).some((f) => f.id === cid))) delete c.frameId;
         if (c.type === 'value') { const k = uniqueName(slugify(c.key || c.label), keys); keys.add(k); if (c.key !== k) c.key = k; }
         if (c.type === 'board') {
           if (!ws.boards[c.boardId] || c.boardId === rootId || tileFor.has(c.boardId)) delete b.cards[cid];

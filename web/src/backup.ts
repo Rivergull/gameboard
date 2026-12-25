@@ -1,6 +1,6 @@
 import JSZip from 'jszip';
 import {
-  assetFile, AssetSchema, BoardSchema, IdSchema, importWorkspace, ManifestSchema, MIME, normalizeWorkspace, uid, type Asset, type Workspace,
+  assetFile, AssetSchema, BoardSchema, IdSchema, importWorkspace, ManifestSchema, MIME, normalizeWorkspace, toTray, uid, type Asset, type Workspace,
 } from '@gameboard/shared';
 import { toBlob } from 'html-to-image';
 import { assetBlob, forgetUrl, remote } from './assets.ts';
@@ -98,7 +98,7 @@ export async function restoreBackup(file: Blob, mode: 'replace' | 'import'): Pro
   }
   let tile = '';
   const target = get().boardId;
-  mutate('Imported backup', (d) => { tile = importWorkspace(d, target, ws); d.boards[target]!.cards[tile]!.unsorted = true; });
+  mutate('Imported backup', (d) => { tile = importWorkspace(d, target, ws); toTray(d.boards[target]!, tile); });
   set({ trayOpen: true, sel: [] });
   toast('Imported. The new board is in the Unsorted tray.', true);
 }
@@ -116,6 +116,9 @@ export async function exportPng(): Promise<void> {
   const world = viewportEl()!.querySelector<HTMLElement>('.world')!;
   const r = contentBounds();
   if (!r) return toast('This board is empty.');
+  // Labels that keep their size on screen are drawn at 100%, whatever the zoom.
+  const iz = world.style.getPropertyValue('--iz');
+  world.style.setProperty('--iz', '1');
   const pad = 40, w = Math.ceil(r.w + pad * 2), h = Math.ceil(r.h + pad * 2);
   await save(`${safeName(board().title)}.png`, '.png', 'image/png', async () => {
     const blob = await toBlob(world, {
@@ -126,6 +129,6 @@ export async function exportPng(): Promise<void> {
     });
     if (!blob) throw new Error('Could not render the board.');
     return blob;
-  });
+  }).finally(() => world.style.setProperty('--iz', iz));
 }
 export const newWorkspaceId = () => uid('w');

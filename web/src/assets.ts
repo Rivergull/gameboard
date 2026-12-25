@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { assetFile, extFromMime, placeCard, putCard, uid, type Asset } from '@gameboard/shared';
+import { assetFile, extFromMime, placeCard, settle, putCard, uid, type Asset } from '@gameboard/shared';
 import { getBlob, putBlob } from './db.ts';
 import { capture, get, mutate, set, toast } from './store.ts';
 
@@ -91,6 +91,7 @@ export async function addImages(files: Iterable<File>, at: { x: number; y: numbe
       ids.push(c.id);
       x += c.w + 24;
     }
+    settle(d.boards[boardId]!, ids, { keep: false });
   });
   if (get().boardId === boardId) set({ sel: ids });
 }

@@ -9,6 +9,17 @@ import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+// Three independent parts run side by side, each with its own server, browser and workspace. Name one to run it alone: npm run test:e2e -- mockup
+const PARTS = ['main', 'split', 'mockup'], part = process.argv[2];
+if (!part) {
+  const codes = await Promise.all(PARTS.map((n) => new Promise((ok) => {
+    const c = spawn(process.execPath, [fileURLToPath(import.meta.url), n], { stdio: ['ignore', 'pipe', 'inherit'] });
+    let out = ''; c.stdout.on('data', (d) => { out += d; }); c.on('close', (code) => { console.log(out.trimEnd()); ok(code); });
+  })));
+  process.exit(codes.some(Boolean) ? 1 : 0);
+}
+if (!PARTS.includes(part)) { console.error(`Unknown part "${part}". Use one of: ${PARTS.join(', ')}`); process.exit(1); }
+
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const { chromium } = createRequire(join(root, 'bridge/package.json'))('playwright');
 const shots = process.env.SHOTS;
@@ -60,7 +71,12 @@ const saved = async (p) => { await p.waitForTimeout(350); return idb(p); };
 const EMPTY = { x: 1180, y: 760 };
 const setFormula = async (p, id, expr) => { await card(p, id).dblclick(); await p.locator('#expr').fill(expr); await p.keyboard.press('Enter'); await p.waitForTimeout(40); };
 
+const inWindow = async (l) => { const b = await l.boundingBox(); return b.x >= 0 && b.y >= 0 && b.x + b.width <= 1440 && b.y + b.height <= 900; };
+const CTRL = { modifiers: ['Control'] };
+
+if (part === 'main') {
 let p = await open('standalone');
+const bar = () => p.getByTestId('selection-bar').getByRole('button', { name: 'Link', exact: true });
 console.log('Canvas and cards');
 await step('seed renders with a computed chain and live note', async () => {
   assert.equal(await value(p, 'v_final'), '65 DMG');
@@ -176,7 +192,6 @@ await step('columns: drag in at a position, drag out, collapse', async () => {
 });
 const pairs = async () => Object.values((await saved(p)).home.connectors).filter((k) => !k.auto).map((k) => `${k.from.cardId}>${k.to.cardId}`);
 const picked = () => p.evaluate(() => [...document.querySelectorAll('#world .card.is-selected')].map((c) => c.dataset.cardId).sort());
-const CTRL = { modifiers: ['Control'] }, bar = () => p.getByTestId('selection-bar').getByRole('button', { name: 'Link', exact: true });
 await step('Ctrl, Cmd and Shift click toggle cards without selecting text or ticking to-dos', async () => {
   await p.mouse.click(EMPTY.x, EMPTY.y);
   await card(p, 'n_live').click(CTRL); await card(p, 'v_base').click({ modifiers: ['Meta'] }); await card(p, 'v_mult').click({ modifiers: ['Shift'] });
@@ -302,9 +317,97 @@ await step('wheel zooms at the cursor, space-drag pans, G toggles the grid, dark
   await p.getByRole('button', { name: 'Dark mode' }).click(); await p.waitForTimeout(100); await shot(p, '9-dark');
   await p.getByRole('button', { name: 'Light mode' }).click(); await p.keyboard.press('g');
 });
+let zip;
+await step('backup saves, PNG exports, and data survives a reload', async () => {
+  const dl = async (name) => { await p.getByRole('button', { name: 'Backup' }).click(); const [d] = await Promise.all([p.waitForEvent('download'), p.getByRole('menuitem', { name }).click()]); return d; };
+  const d = await dl(/Save full backup/); assert.match(d.suggestedFilename(), /\.gcanvas\.zip$/); zip = await d.path();
+  const png = readFileSync(await (await dl(/PNG/)).path()); assert.ok(png.readUInt32BE(16) > 1500);
+  if (shots) (await import('node:fs')).writeFileSync(join(shots, '10-export.png'), png);
+  const before = await saved(p); await p.reload(); await p.waitForSelector('[data-card-id="v_final"]');
+  assert.deepEqual(await idb(p), before);
+});
+await step('restore: import as sub-board, then replace, each undoable', async () => {
+  const restore = async (how) => {
+    await p.getByRole('button', { name: 'Backup' }).click();
+    const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.getByRole('menuitem', { name: /Restore/ }).click()]);
+    await fc.setFiles({ name: 'b.gcanvas.zip', mimeType: 'application/zip', buffer: readFileSync(zip) });
+    await p.getByRole('button', { name: how }).click(); await p.waitForSelector('dialog', { state: 'detached' });
+  };
+  await restore(/Import as new/); assert.equal(Object.keys(await saved(p)).length, 4);
+  await restore(/Replace workspace/); assert.equal(Object.keys(await saved(p)).length, 2);
+  await p.keyboard.press('Control+z'); assert.equal(Object.keys(await saved(p)).length, 4);
+  await p.keyboard.press('Control+z'); assert.equal(Object.keys(await saved(p)).length, 2);
+});
+
+console.log('Local AI Bridge');
+bridge = spawn(process.execPath, [join(root, 'bridge/dist/index.mjs')], { env, stdio: 'ignore' });
+for (let i = 0; i < 100 && !(await fetch(`${bridgeUrl}/api/health`).then((r) => r.ok, () => false)); i++) await new Promise((r) => setTimeout(r, 100));
+const remote = async () => (await (await fetch(`${bridgeUrl}/api/workspace`)).json()).workspace;
+const ai = async (ops, label) => { const r = await fetch(`${bridgeUrl}/api/ops`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ops, label, source: 'ai' }) }); assert.ok(r.ok, await r.text()); };
+const connect = async (q) => { await q.getByTestId('bridge-badge').click(); await q.getByRole('button', { name: 'Connect', exact: true }).click(); };
+await step('a bridge from before screen frames is refused with an explanation', async () => {
+  await p.route('**/api/workspace', async (r) => { const { format, ...old } = await (await r.fetch()).json(); assert.ok(format >= 2); await r.fulfill({ json: old, headers: { 'access-control-allow-origin': '*' } }); });
+  await connect(p); await p.getByText(/bridge is older than this app/).waitFor(); await p.waitForTimeout(300);
+  assert.match(await p.getByTestId('bridge-badge').innerText(), /Offline/); await p.unroute('**/api/workspace'); await p.keyboard.press('Escape');
+});
+await step('diverged versions prompt; pushing sends boards and images', async () => {
+  await connect(p);
+  await p.getByText('Two versions of this workspace').waitFor(); await shot(p, '11-conflict');
+  await p.getByRole('button', { name: /this browser’s version/ }).click();
+  await p.getByText('Local AI Bridge: Connected').waitFor(); await p.waitForTimeout(700);
+  const w = await remote();
+  assert.ok(Object.values(w.boards.home.cards).some((c) => c.key === 'final_damage_2'));
+  for (const a of Object.values(w.manifest.assets)) assert.ok(existsSync(join(dir, 'assets', `${a.id}.${a.ext}`)), a.name);
+});
+let q;
+await step('an untouched browser takes the folder version without asking', async () => {
+  q = await open('second'); await connect(q);
+  await q.getByText('Local AI Bridge: Connected').waitFor(); await q.waitForFunction(() => [...document.querySelectorAll('#world img')].some((i) => i.alt === 'drop' && i.naturalWidth));
+});
+await step('AI edits appear live with a pulse, in history, and revert with one click', async () => {
+  const w = await remote();
+  await ai([{ t: 'card', b: 'home', id: 'v_base', v: { ...w.boards.home.cards.v_base, expr: '80' } }], 'Raised base damage');
+  for (const x of [p, q]) await x.waitForFunction(() => document.querySelector('[data-card-id="v_final"] [data-testid=value]').textContent === '104 DMG');
+  assert.ok(await card(p, 'v_base').locator('.ai-pulse').count());
+  await p.getByRole('button', { name: 'History' }).click(); await p.getByText('Raised base damage').waitFor(); await p.waitForTimeout(350); await shot(p, '12-ai');
+  await p.locator('li').filter({ hasText: 'Raised base damage' }).getByRole('button', { name: 'Revert' }).click();
+  await q.waitForFunction(() => document.querySelector('[data-card-id="v_final"] [data-testid=value]').textContent === '65 DMG');
+  await p.getByRole('button', { name: 'Close history' }).click();
+});
+await step('split view follows AI edits in both panes; capture mode stays single', async () => {
+  await q.keyboard.press('Alt+s'); await q.waitForSelector('[data-pane="1"] [data-card-id="v_time"]');
+  const k = Object.values((await remote()).boards.upgrades.cards).find((c) => c.key === 'learning_rate');
+  await ai([{ t: 'card', b: 'upgrades', id: k.id, v: { ...k, expr: '20' } }], 'Faster learning');
+  await q.waitForFunction(() => ['0', '1'].every((n) => /8\.3 sec/.test(document.querySelector(`[data-pane="${n}"]`).innerText)));
+  await ai([{ t: 'card', b: 'upgrades', id: k.id, v: k }], 'Back');
+  const c = await q.context().newPage(); await c.goto(`${bridgeUrl}/?capture=1&board=home`); await c.waitForFunction(() => window.__capture);
+  assert.equal(await c.locator('.viewport').count(), 1); assert.equal(await c.locator('[data-pane]').count(), 0); assert.equal(await c.evaluate(() => window.__capture.error), undefined); await c.close();
+  await q.getByRole('button', { name: 'Split view' }).click();
+});
+await step('two tabs and an AI editing at once all converge', async () => {
+  const w = await remote();
+  await Promise.all([
+    (async () => { await card(p, 'v_mult').click(); for (let i = 0; i < 25; i++) await p.keyboard.press('ArrowDown'); })(),
+    (async () => { await card(q, 'n_intro').click(); for (let i = 0; i < 25; i++) await q.keyboard.press('ArrowRight'); })(),
+    (async () => { for (let i = 0; i < 15; i++) await ai([{ t: 'card', b: 'home', id: 'v_base', v: { ...w.boards.home.cards.v_base, expr: String(50 + i) } }], 'tick'); })(),
+  ]);
+  await p.waitForTimeout(1500);
+  const r = (await remote()).boards, a = await saved(p), b = await saved(q);
+  assert.deepEqual(a.home.cards, r.home.cards); assert.deepEqual(b.home.cards, r.home.cards);
+  assert.equal(r.home.cards.v_base.expr, '64');
+});
+await step('losing the bridge keeps working offline, and offline edits push on reconnect', async () => {
+  bridge.kill(); await p.getByText('Browser Offline Mode').or(p.getByText('Connecting to bridge…')).first().waitFor();
+  await setFormula(p, 'v_mult', '2');
+  bridge = spawn(process.execPath, [join(root, 'bridge/dist/index.mjs')], { env, stdio: 'ignore' });
+  await p.getByText('Local AI Bridge: Connected').waitFor({ timeout: 15000 }); await p.waitForTimeout(600);
+  assert.equal((await remote()).boards.home.cards.v_mult.expr, '2');
+});
+}
+
+if (part === 'split') {
 console.log('Colour droplet and split view');
 const swatches = (q) => q.getByTestId('color-menu').getByRole('menuitemradio');
-const inWindow = async (l) => { const b = await l.boundingBox(); return b.x >= 0 && b.y >= 0 && b.x + b.width <= 1440 && b.y + b.height <= 900; };
 const w = await open('split');
 await step('the droplet shows the colour, opens the palette, applies and closes', async () => {
   await card(w, 'n_live').click();
@@ -412,88 +515,109 @@ await step('divider drags, clamps and resets; swap, reload and close', async () 
   await w.keyboard.press('Escape'); await w.locator('[data-active=true]').getByTestId('board-picker').click(); await shot(w, '31-picker');
 });
 await w.context().close();
+}
 
-let zip;
-await step('backup saves, PNG exports, and data survives a reload', async () => {
-  const dl = async (name) => { await p.getByRole('button', { name: 'Backup' }).click(); const [d] = await Promise.all([p.waitForEvent('download'), p.getByRole('menuitem', { name }).click()]); return d; };
-  const d = await dl(/Save full backup/); assert.match(d.suggestedFilename(), /\.gcanvas\.zip$/); zip = await d.path();
-  const png = readFileSync(await (await dl(/PNG/)).path()); assert.ok(png.readUInt32BE(16) > 1500);
-  if (shots) (await import('node:fs')).writeFileSync(join(shots, '10-export.png'), png);
-  const before = await saved(p); await p.reload(); await p.waitForSelector('[data-card-id="v_final"]');
-  assert.deepEqual(await idb(p), before);
+if (part === 'mockup') {
+console.log('Screen frames and UI elements');
+const m = await open('mockup');
+const cards = async () => (await saved(m)).home.cards, only = async (f) => Object.values(await cards()).filter(f);
+const add = async (key, name) => { await m.keyboard.press(key); await m.getByTestId('tool-menu').getByRole('menuitem', { name }).click(); await m.waitForTimeout(80); return m.evaluate(() => document.querySelector('.card.is-selected').dataset.cardId); };
+const bare = async () => { await m.keyboard.press('Escape'); await m.keyboard.press('Escape'); };
+const arrange = async (name) => { await m.getByRole('button', { name: 'Arrange' }).click(); await m.getByTestId('arrange-menu').getByRole('menuitem', { name }).click(); await m.keyboard.press('Escape'); };
+const zOf = (id) => card(m, id).evaluate((e) => Number(e.style.zIndex));
+let scr, panel, gauge, btn;
+await step('F offers screen sizes; the new screen is placed clear of the board and comes into view', async () => {
+  await m.keyboard.press('f'); await shot(m, '32-frame-menu'); assert.ok(await inWindow(m.getByTestId('tool-menu')));
+  await m.keyboard.press('Escape'); assert.equal(await m.getByTestId('tool-menu').count(), 0);
+  scr = await add('f', /Desktop 16:9/);
+  const c = (await cards())[scr]; assert.deepEqual([c.type, c.w, c.h, c.frameId], ['frame', 1280, 720, undefined]);
+  assert.ok(await inWindow(card(m, scr)));
 });
-await step('restore: import as sub-board, then replace, each undoable', async () => {
-  const restore = async (how) => {
-    await p.getByRole('button', { name: 'Backup' }).click();
-    const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.getByRole('menuitem', { name: /Restore/ }).click()]);
-    await fc.setFiles({ name: 'b.gcanvas.zip', mimeType: 'application/zip', buffer: readFileSync(zip) });
-    await p.getByRole('button', { name: how }).click(); await p.waitForSelector('dialog', { state: 'detached' });
-  };
-  await restore(/Import as new/); assert.equal(Object.keys(await saved(p)).length, 4);
-  await restore(/Replace workspace/); assert.equal(Object.keys(await saved(p)).length, 2);
-  await p.keyboard.press('Control+z'); assert.equal(Object.keys(await saved(p)).length, 4);
-  await p.keyboard.press('Control+z'); assert.equal(Object.keys(await saved(p)).length, 2);
+await step('UI elements land in the selected screen and join it', async () => {
+  panel = await add('u', 'Panel'); await card(m, scr).locator('.frame-label').click(); btn = await add('u', 'Button'); gauge = await add('u', 'Progress bar');
+  const c = await cards(); for (const id of [panel, btn, gauge]) assert.equal(c[id].frameId, scr);
+  await shot(m, '33-elements');
 });
-
-console.log('Local AI Bridge');
-bridge = spawn(process.execPath, [join(root, 'bridge/dist/index.mjs')], { env, stdio: 'ignore' });
-for (let i = 0; i < 100 && !(await fetch(`${bridgeUrl}/api/health`).then((r) => r.ok, () => false)); i++) await new Promise((r) => setTimeout(r, 100));
-const remote = async () => (await (await fetch(`${bridgeUrl}/api/workspace`)).json()).workspace;
-const ai = async (ops, label) => { const r = await fetch(`${bridgeUrl}/api/ops`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ops, label, source: 'ai' }) }); assert.ok(r.ok, await r.text()); };
-const connect = async (q) => { await q.getByTestId('bridge-badge').click(); await q.getByRole('button', { name: 'Connect', exact: true }).click(); };
-await step('diverged versions prompt; pushing sends boards and images', async () => {
-  await connect(p);
-  await p.getByText('Two versions of this workspace').waitFor(); await shot(p, '11-conflict');
-  await p.getByRole('button', { name: /this browser’s version/ }).click();
-  await p.getByText('Local AI Bridge: Connected').waitFor(); await p.waitForTimeout(700);
-  const w = await remote();
-  assert.ok(Object.values(w.boards.home.cards).some((c) => c.key === 'final_damage_2'));
-  for (const a of Object.values(w.manifest.assets)) assert.ok(existsSync(join(dir, 'assets', `${a.id}.${a.ext}`)), a.name);
+await step('a bar binds to Value Boxes by typing and by clicking one', async () => {
+  await card(m, gauge).dblclick(); const ed = m.getByTestId('ui-editor');
+  await ed.getByLabel('Current').fill('base_d'); await m.waitForTimeout(40); await m.keyboard.press('Tab'); assert.equal(await ed.getByLabel('Current').inputValue(), 'base_damage');
+  await ed.getByLabel('Maximum').fill('200'); await ed.getByLabel('Text on the bar').click(); await m.keyboard.press('z');
+  await ed.getByLabel('Text on the bar').fill('{{base'); await m.waitForTimeout(40); await shot(m, '34-bar-editor'); await m.keyboard.press('Enter'); await ed.getByLabel('Text on the bar').pressSequentially(' HP');
+  assert.match(await ed.getByTestId('ui-preview').innerText(), /25% full.*50 HP/); await m.keyboard.press('Enter'); assert.equal(await ed.count(), 0);
+  const fill = () => card(m, gauge).locator('[data-fill]').getAttribute('data-fill'); assert.equal(await fill(), '25');
+  await bare(); await m.keyboard.press('z'); await m.waitForTimeout(60);
+  await card(m, gauge).dblclick(); await ed.getByLabel('Maximum').fill(''); await card(m, 'v_final').click(); assert.equal(await ed.getByLabel('Maximum').inputValue(), 'final_damage');
+  await m.keyboard.press('Enter'); assert.equal(await fill(), '76.9'); assert.match(await card(m, gauge).innerText(), /50 HP/);
+  await setFormula(m, 'v_base', '20'); assert.match(await card(m, gauge).innerText(), /20 HP/); await m.keyboard.press('Control+z');
 });
-let q;
-await step('an untouched browser takes the folder version without asking', async () => {
-  q = await open('second'); await connect(q);
-  await q.getByText('Local AI Bridge: Connected').waitFor(); await q.waitForFunction(() => [...document.querySelectorAll('#world img')].some((i) => i.alt === 'drop' && i.naturalWidth));
+await step('Escape in the editor puts everything back; a button greys out from a formula', async () => {
+  const before = (await cards())[btn]; await card(m, btn).dblclick(); const ed = m.getByTestId('ui-editor');
+  await ed.getByLabel('Text', { exact: true }).first().fill('Buy {{base_damage}}'); await ed.getByLabel('Width').fill('300'); await m.keyboard.press('Escape'); assert.deepEqual((await cards())[btn], before);
+  await card(m, btn).dblclick(); await ed.getByLabel('Greyed out when').fill('base_damage < 60'); await m.keyboard.press('Enter');
+  assert.equal(await card(m, btn).locator('[data-disabled]').count(), 1);
 });
-await step('AI edits appear live with a pulse, in history, and revert with one click', async () => {
-  const w = await remote();
-  await ai([{ t: 'card', b: 'home', id: 'v_base', v: { ...w.boards.home.cards.v_base, expr: '80' } }], 'Raised base damage');
-  for (const x of [p, q]) await x.waitForFunction(() => document.querySelector('[data-card-id="v_final"] [data-testid=value]').textContent === '104 DMG');
-  assert.ok(await card(p, 'v_base').locator('.ai-pulse').count());
-  await p.getByRole('button', { name: 'History' }).click(); await p.getByText('Raised base damage').waitFor(); await p.waitForTimeout(350); await shot(p, '12-ai');
-  await p.locator('li').filter({ hasText: 'Raised base damage' }).getByRole('button', { name: 'Revert' }).click();
-  await q.waitForFunction(() => document.querySelector('[data-card-id="v_final"] [data-testid=value]').textContent === '65 DMG');
-  await p.getByRole('button', { name: 'Close history' }).click();
+await step('layers: a panel goes behind and stays there when dragged; shortcuts restack', async () => {
+  const at = async (id) => mid(card(m, id));
+  await card(m, scr).locator('.frame-label').click(); await card(m, scr).locator('.frame-label').click(); await m.evaluate(() => 0);
+  await m.keyboard.press('Escape'); const p = await at(panel);
+  await m.mouse.click(p.b.x + 6, p.b.y + 6); await m.keyboard.press(']'); assert.ok(await zOf(panel) > await zOf(gauge));
+  await m.keyboard.press('['); assert.ok(await zOf(panel) < await zOf(btn));
+  await drag(m, { x: p.b.x + 6, y: p.b.y + 6 }, { x: p.b.x + 16, y: p.b.y + 16 }); assert.ok(await zOf(panel) < await zOf(btn), 'raised over the button');
+  await arrange(/Bring forward/); await m.keyboard.press('Control+z'); assert.ok(await zOf(panel) < await zOf(btn));
 });
-await step('split view follows AI edits in both panes; capture mode stays single', async () => {
-  await q.keyboard.press('Alt+s'); await q.waitForSelector('[data-pane="1"] [data-card-id="v_time"]');
-  const k = Object.values((await remote()).boards.upgrades.cards).find((c) => c.key === 'learning_rate');
-  await ai([{ t: 'card', b: 'upgrades', id: k.id, v: { ...k, expr: '20' } }], 'Faster learning');
-  await q.waitForFunction(() => ['0', '1'].every((n) => /8\.3 sec/.test(document.querySelector(`[data-pane="${n}"]`).innerText)));
-  await ai([{ t: 'card', b: 'upgrades', id: k.id, v: k }], 'Back');
-  const c = await q.context().newPage(); await c.goto(`${bridgeUrl}/?capture=1&board=home`); await c.waitForFunction(() => window.__capture);
-  assert.equal(await c.locator('.viewport').count(), 1); assert.equal(await c.locator('[data-pane]').count(), 0); assert.equal(await c.evaluate(() => window.__capture.error), undefined); await c.close();
-  await q.getByRole('button', { name: 'Split view' }).click();
+await step('groups select and move together, and a double-click reaches one card', async () => {
+  await bare(); await card(m, btn).click(); await card(m, gauge).click(CTRL); await m.keyboard.press('Control+g');
+  const c = await cards(); assert.ok(c[btn].groupId && c[btn].groupId === c[gauge].groupId);
+  await bare(); await card(m, btn).click(); await m.waitForTimeout(60); assert.equal(await m.locator('.is-selected').count(), 2); await shot(m, '35-group');
+  const a = await mid(card(m, btn)); await drag(m, a, { x: a.x + 60, y: a.y + 40 }, ['Alt']);
+  const n = await cards(); assert.deepEqual([n[btn].x - c[btn].x, n[btn].y - c[btn].y], [n[gauge].x - c[gauge].x, n[gauge].y - c[gauge].y]); assert.ok(n[btn].x > c[btn].x);
+  await m.waitForTimeout(500); await card(m, btn).dblclick(); assert.equal(await m.locator('.is-selected').count(), 1); assert.equal(await m.getByTestId('ui-editor').count(), 0);
+  await bare(); await card(m, btn).click(); await m.keyboard.press('Control+Shift+g'); assert.equal((await cards())[btn].groupId, undefined);
 });
-await step('two tabs and an AI editing at once all converge', async () => {
-  const w = await remote();
-  await Promise.all([
-    (async () => { await card(p, 'v_mult').click(); for (let i = 0; i < 25; i++) await p.keyboard.press('ArrowDown'); })(),
-    (async () => { await card(q, 'n_intro').click(); for (let i = 0; i < 25; i++) await q.keyboard.press('ArrowRight'); })(),
-    (async () => { for (let i = 0; i < 15; i++) await ai([{ t: 'card', b: 'home', id: 'v_base', v: { ...w.boards.home.cards.v_base, expr: String(50 + i) } }], 'tick'); })(),
-  ]);
-  await p.waitForTimeout(1500);
-  const r = (await remote()).boards, a = await saved(p), b = await saved(q);
-  assert.deepEqual(a.home.cards, r.home.cards); assert.deepEqual(b.home.cards, r.home.cards);
-  assert.equal(r.home.cards.v_base.expr, '64');
+await step('a locked card cannot be moved, deleted or edited, and lets a selection start on it', async () => {
+  await bare(); const p = await mid(card(m, panel)), on = { x: p.b.x + 5, y: p.b.y + 5 };
+  await m.mouse.click(on.x, on.y); await m.keyboard.press('Control+Shift+L'); const c = (await cards())[panel]; assert.equal(c.locked, true); await m.waitForTimeout(60); await shot(m, '36-locked');
+  await m.keyboard.press('Delete'); await m.keyboard.press('ArrowRight'); await drag(m, on, { x: on.x + 40, y: on.y + 40 }); assert.deepEqual((await cards())[panel], c);
+  const all = await Promise.all([btn, gauge].map((i) => mid(card(m, i)))), far = { x: Math.max(...all.map((q) => q.x)), y: Math.max(...all.map((q) => q.y)) };
+  await drag(m, on, far); assert.ok(await m.locator('.is-selected').count() >= 1); assert.equal(await card(m, panel).evaluate((e) => e.classList.contains('is-selected')), false);
+  await bare(); await m.mouse.click(on.x, on.y); await m.getByRole('button', { name: 'Unlock' }).click(); assert.equal((await cards())[panel].locked, undefined);
 });
-await step('losing the bridge keeps working offline, and offline edits push on reconnect', async () => {
-  bridge.kill(); await p.getByText('Browser Offline Mode').or(p.getByText('Connecting to bridge…')).first().waitFor();
-  await setFormula(p, 'v_mult', '2');
-  bridge = spawn(process.execPath, [join(root, 'bridge/dist/index.mjs')], { env, stdio: 'ignore' });
-  await p.getByText('Local AI Bridge: Connected').waitFor({ timeout: 15000 }); await p.waitForTimeout(600);
-  assert.equal((await remote()).boards.home.cards.v_mult.expr, '2');
+await step('cards are clipped at the screen edge, and leave when dragged out', async () => {
+  await bare(); const f = await card(m, scr).boundingBox(), b = await mid(card(m, gauge));
+  await drag(m, b, { x: f.x + f.width - 8, y: f.y + 60 }, ['Alt']); assert.equal((await cards())[gauge].frameId, scr);
+  assert.ok(await card(m, gauge).evaluate((e) => /inset/.test(e.firstElementChild.style.clipPath))); await bare(); await shot(m, '37-clipped');
+  assert.notEqual(await m.evaluate(([x, y]) => document.elementFromPoint(x, y).closest('[data-card-id]')?.dataset.cardId, [f.x + f.width + 6, f.y + 60]), gauge);
+  await m.keyboard.press('Control+z'); assert.equal(await card(m, gauge).evaluate((e) => e.firstElementChild.style.clipPath), '');
+  const q = await mid(card(m, btn)); await drag(m, q, { x: q.x, y: f.y + f.height + 40 }, ['Alt']); assert.equal((await cards())[btn].frameId, undefined);
+  await m.keyboard.press('Control+z'); assert.equal((await cards())[btn].frameId, scr);
 });
+await step('a screen moves, duplicates, deletes and undoes with its contents', async () => {
+  await bare(); await card(m, scr).locator('.frame-label').click(); const c = await cards(); await m.keyboard.press('Shift+ArrowDown');
+  let n = await cards(); for (const id of [scr, panel, btn, gauge]) assert.equal(n[id].y - c[id].y, 10);
+  await m.keyboard.press('Control+d'); const frames = await only((k) => k.type === 'frame'); assert.equal(frames.length, 2); assert.equal(frames[1].x - frames[0].x, 1360);
+  assert.equal((await only((k) => k.frameId === frames.find((k) => k.id !== scr).id)).length, 3);
+  await m.keyboard.press('Delete'); assert.equal((await only((k) => k.type === 'ui')).length, 3); await m.keyboard.press('Control+z'); assert.equal((await only((k) => k.type === 'ui')).length, 6); await m.keyboard.press('Delete');
+});
+await step('popup on a screen, safe area, size presets, and links between screens', async () => {
+  await bare(); await card(m, scr).locator('.frame-label').click(); const pop = await add('f', /Popup/);
+  assert.equal((await cards())[pop].frameId, scr); const ok = await add('u', 'Button'); assert.equal((await cards())[ok].frameId, pop);
+  assert.ok(await zOf(ok) > await zOf(pop) && await zOf(pop) > await zOf(gauge));
+  await card(m, scr).locator('.frame-label').click(); await m.waitForTimeout(60); await m.getByRole('button', { name: 'Show safe area' }).click(); await m.getByRole('button', { name: 'Screen size' }).click(); await shot(m, '38-popup');
+  await m.getByRole('menuitemradio', { name: /Full HD/ }).click(); const c = (await cards())[scr]; assert.deepEqual([c.w, c.h, c.safeArea], [1920, 1080, true]);
+  await m.keyboard.press('Control+z'); await bare(); await m.getByRole('button', { name: 'Dark mode' }).click(); await m.waitForTimeout(150); await shot(m, '39-dark');
+});
+await step('dragging from the toolbar menu drops onto a screen, scaled up on a large one', async () => {
+  await m.keyboard.press('u'); const it = await mid(m.getByTestId('tool-menu').getByRole('menuitem', { name: 'Badge' })), f = await card(m, scr).boundingBox();
+  await drag(m, it, { x: f.x + 60, y: f.y + 40 }); const b = (await only((k) => k.kind === 'badge'))[0]; assert.equal(b.frameId, scr); assert.equal(await m.getByTestId('tool-menu').count(), 0);
+});
+await step('split view: a bar on one board binds to a Value Box clicked in the other pane', async () => {
+  await bare(); const [pop] = await only((k) => k.type === 'frame' && k.frameId === scr); await card(m, pop.id).click({ position: { x: 6, y: 6 } }); await m.keyboard.press('Delete');
+  await bare(); await m.keyboard.press('Alt+s'); await m.waitForTimeout(200); const left = m.locator(`[data-pane="0"] [data-card-id="${gauge}"]`);
+  await left.dblclick(); await left.dblclick(); await m.getByTestId('ui-editor').getByLabel('Maximum').fill('');
+  await m.locator('[data-pane="1"] .card[data-type=value]').first().click(); assert.match(await m.getByTestId('ui-editor').getByLabel('Maximum').inputValue(), /^upgrades\./); await shot(m, '41-split-bind'); await m.keyboard.press('Escape');
+});
+await m.context().close();
+}
 
 await step('no uncaught page or console errors', async () => assert.deepEqual(errors, []));
 await browser.close(); pages.close(); bridge?.kill(); rmSync(dir, { recursive: true, force: true });

@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,7 +31,7 @@ describe('stdio without a running bridge', () => {
   it('works on the files directly', async () => {
     const c = await stdio(), call = caller(c);
     const tools = (await c.listTools()).tools.map((t) => t.name);
-    expect(tools).toHaveLength(19);
+    expect(tools).toHaveLength(20);
     const tree = await call('list_boards');
     expect(tree.root.children[0].slug).toBe('upgrades');
     const b = await call('get_board');
@@ -72,6 +72,42 @@ describe('with the bridge running', () => {
     expect(JSON.parse(readFileSync(join(dir, 'boards/home.json'), 'utf8')).cards.hp.expr).toBe('1,000');
     w.close();
   });
+  it('mocks up a live screen, captures it, and respects locks', async () => {
+    const { boardId } = await call('create_board', { title: 'Mockups', x: 0, y: 3000 });
+    const r = await call('add_cards', { boardId, cards: [
+      { type: 'ui', id: 'm_panel', kind: 'panel', frameId: 'm_scr', x: 40, y: 40, w: 400, h: 200, color: 'black', locked: true },
+      { type: 'ui', id: 'm_bar', kind: 'bar', frameId: 'm_scr', x: 60, y: 60, value: 'game_design.boss_hp', max: '4000', text: '{{game_design.boss_hp}} HP' },
+      { type: 'ui', id: 'm_buy', kind: 'button', frameId: 'm_pop', x: 20, y: 20, text: 'Buy', disabledWhen: 'game_design.boss_hp > 10' },
+      { type: 'frame', id: 'm_scr', title: 'HUD', preset: 'desktop', x: 1000, y: 500 },
+      { type: 'frame', id: 'm_pop', title: 'Shop', preset: 'popup', frameId: 'm_scr', x: 400, y: 200 },
+      { type: 'ui', id: 'm_bad', kind: 'bar', frameId: 'm_scr', x: 60, y: 300, value: 'nope' },
+      { type: 'note', id: 'm_note', text: 'On screen', x: 1600, y: 560 },
+    ] });
+    expect(r.created.find((c: Out) => c.id === 'm_bad').error.code).toBe('#REF!');
+    expect(r.created.find((c: Out) => c.id === 'm_note').frameId).toBe('m_scr');
+    const cards = (await call('get_board', { boardId })).cards as Out[], by = (i: string) => cards.find((c) => c.id === i)!;
+    expect(by('m_bar')).toMatchObject({ x: 1060, y: 560, inFrame: { x: 60, y: 60 }, value: '=game_design.boss_hp', fill: 0.25, shows: '1,000 HP' });
+    expect(by('m_buy')).toMatchObject({ frameId: 'm_pop', x: 1420, y: 720, disabled: true });
+    expect(cards.map((c) => c.id)).toEqual(['m_scr', 'm_panel', 'm_bar', 'm_pop', 'm_buy', 'm_bad', 'm_note']);
+    await expect(call('update_cards', { cards: [{ id: 'm_panel', w: 500 }] })).rejects.toThrow(/locked/);
+    await expect(call('move_cards', { moves: [{ id: 'm_panel', x: 0, y: 0 }] })).rejects.toThrow(/locked/);
+    await expect(call('delete_cards', { cardIds: ['m_panel'] })).rejects.toThrow(/locked/);
+    await expect(call('update_cards', { cards: [{ id: 'm_buy', value: '5' }] })).rejects.toThrow(/belong to a bar/);
+    await expect(call('move_cards', { moves: [{ id: 'm_scr', frameId: 'm_pop', x: 0, y: 0 }] })).rejects.toThrow(/inside itself/);
+    await call('update_cards', { cards: [{ id: 'm_bar', max: '2000', color: 'red', h: 30 }] });
+    await call('arrange_cards', { boardId, cardIds: ['m_pop'], action: 'front' });
+    await call('move_cards', { moves: [{ id: 'm_scr', x: 0, y: 0 }] });
+    const next = (await call('get_board', { boardId })).cards as Out[];
+    expect(next.map((c) => c.id)).toEqual(['m_scr', 'm_panel', 'm_bar', 'm_bad', 'm_note', 'm_pop', 'm_buy']);
+    expect(next.find((c) => c.id === 'm_buy')).toMatchObject({ x: 420, y: 220 });
+    expect(next.find((c) => c.id === 'm_bar')).toMatchObject({ fill: 0.5, color: 'red', h: 30 });
+    if (existsSync(join(root, 'web/dist/index.html'))) {
+      const s = await call('screenshot_board', { boardId, frameId: 'm_scr', scale: 1 });
+      expect([s.width, s.height]).toEqual([1280, 720]);
+      expect(s.cardBounds.m_buy).toMatchObject({ x: 420, y: 220, w: 160, h: 44 });
+      if (process.env.SHOTS) copyFileSync(s.filePath, join(process.env.SHOTS, '40-ai-frame.png'));
+    }
+  }, 30000);
   it('routes a separate stdio agent through the bridge', async () => {
     const { w, until } = await listen();
     const c = await stdio();

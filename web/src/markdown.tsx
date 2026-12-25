@@ -35,6 +35,9 @@ function inline(text: string, boardId: string): ReactNode[] {
   return out;
 }
 
+/** One run of text with live {{values}}, for interface elements. */
+export const InlineText = ({ text, boardId }: { text: string; boardId: string }) => <>{inline(text, boardId)}</>;
+
 /** Small Markdown subset rendered straight to React nodes, so note text can never inject HTML. */
 export function Markdown({ text, boardId }: { text: string; boardId: string }) {
   return (

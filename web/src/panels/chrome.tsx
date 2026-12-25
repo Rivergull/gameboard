@@ -1,15 +1,15 @@
 import {
-  Archive, CheckSquare, ChevronRight, CircleHelp, Columns3, Download, FileJson, FolderInput, Grid3x3, History, Home, Image as ImageIcon, Inbox, LayoutDashboard, Link2, LoaderCircle, Maximize,
-  Minus, Moon, MoveUpRight, Plug, PlugZap, Plus, Redo2, RotateCcw, Settings2, SquareSplitHorizontal, StickyNote, Sun, Trash2, Undo2, Variable, X, type LucideIcon,
+  AppWindow, Archive, Badge as BadgeIcon, CheckSquare, ChevronRight, CircleHelp, Columns3, Download, FileJson, FolderInput, Grid3x3, History, Home, Image as ImageIcon, Inbox, LayoutDashboard, Link2, LoaderCircle, Maximize,
+  Minus, Monitor, Moon, MoveUpRight, PanelTop, Plug, PlugZap, Plus, RectangleHorizontal, Redo2, Smartphone, SquareMousePointer, Tablet, TextCursor, RotateCcw, Settings2, SquareSplitHorizontal, StickyNote, Sun, Trash2, Undo2, Variable, X, type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { breadcrumbs, renameBoard, type Board } from '@gameboard/shared';
+import { breadcrumbs, FRAME_PRESETS, renameBoard, UI_DEFAULTS, type Board, type FramePreset, type UiKind } from '@gameboard/shared';
 import { pickImages } from '../assets.ts';
 import { exportJson, exportPng, restoreBackup, saveBackup } from '../backup.ts';
 import { connectBridge, disconnectBridge, pull, push, revertRemote } from '../bridge.ts';
 import { CardView } from '../canvas/CardView.tsx';
 import { fitContent, toWorld, zoomAt } from '../canvas/geometry.ts';
-import { createAt, deleteCards, dropAt, formulaHooks, freeSpot, linkable, linkSelection, TOOL_LABEL, type Tool } from '../canvas/interact.ts';
+import { createAt, createFrame, createUi, deleteCards, dropAt, formulaHooks, freeSpot, linkable, linkSelection, TOOL_LABEL, type Tool } from '../canvas/interact.ts';
 import { EditableText } from '../cards/shared.tsx';
 import { get, live, mutate, openBoard, redo, revertLocal, set, setLive, setSettings, toast, undo, useLive, useStore, type Settings } from '../store.ts';
 import { activateAt, toggleSplit } from '../panes.ts';
@@ -108,8 +108,13 @@ function pickBackup(): void {
 }
 
 const TOOLS: [Tool, LucideIcon, string][] = [
-  ['note', StickyNote, 'N'], ['value', Variable, 'V'], ['image', ImageIcon, 'I'], ['board', LayoutDashboard, 'B'], ['column', Columns3, 'C'], ['line', MoveUpRight, 'L'], ['checklist', CheckSquare, 'T'],
+  ['note', StickyNote, 'N'], ['value', Variable, 'V'], ['image', ImageIcon, 'I'], ['board', LayoutDashboard, 'B'], ['column', Columns3, 'C'], ['line', MoveUpRight, 'L'], ['checklist', CheckSquare, 'T'], ['frame', Monitor, 'F'], ['ui', SquareMousePointer, 'U'],
 ];
+type Preset = (typeof FRAME_PRESETS)[number];
+/** One thing the toolbar can add: a plain tool, a screen size or an interface element. */
+type Piece = { tool: Tool; label: string; screen?: Preset; ui?: UiKind };
+const SCREEN_ICON: Record<FramePreset, LucideIcon> = { desktop: Monitor, fullhd: Monitor, phone: Smartphone, phone_landscape: RectangleHorizontal, tablet: Tablet, popup: AppWindow };
+const UI_PIECES: [UiKind, string, LucideIcon][] = [['panel', 'Panel', PanelTop], ['button', 'Button', RectangleHorizontal], ['bar', 'Progress bar', LoaderCircle], ['badge', 'Badge', BadgeIcon], ['text', 'Text', TextCursor], ['divider', 'Divider', Minus]];
 const SIZE: Partial<Record<Tool, [number, number]>> = { value: [180, 100], board: [140, 124], column: [280, 120], checklist: [250, 110] };
 
 export function activateTool(tool: Tool): void {
@@ -118,6 +123,7 @@ export function activateTool(tool: Tool): void {
     formulaHooks.commit?.();
     return set({ connectMode: !get().connectMode, sel: [], selConn: null });
   }
+  if (tool === 'frame' || tool === 'ui') return set({ menu: get().menu === tool ? null : tool });
   const [w, h] = SIZE[tool] ?? [240, 60];
   if (tool === 'image') return pickImages(() => freeSpot(220, 220));
   createAt(tool, freeSpot(w, h));
@@ -126,35 +132,67 @@ export function activateTool(tool: Tool): void {
 export function Toolbar() {
   const connecting = useStore((s) => s.connectMode);
   const trashing = useLive((s) => s.drop?.kind === 'trash');
-  const down = (e: React.PointerEvent, tool: Tool) => {
+  const menu = useStore((s) => s.menu), bar = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const away = (e: PointerEvent) => { if (!bar.current?.contains(e.target as Node)) set({ menu: null }); };
+    addEventListener('pointerdown', away, true);
+    return () => removeEventListener('pointerdown', away, true);
+  }, [menu]);
+  const add = (p: Piece) => {
+    set({ menu: null });
+    if (p.screen) createFrame(p.screen); else if (p.ui) createUi(p.ui); else activateTool(p.tool);
+  };
+  const down = (e: React.PointerEvent, piece: Piece) => {
+    const { tool } = piece;
     if (e.button) return;
     e.preventDefault();
     const x0 = e.clientX, y0 = e.clientY;
     let dragging = false;
     const move = (ev: PointerEvent) => {
       if (!dragging && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
+      if (!dragging) set({ menu: null });
       dragging = true;
       activateAt(ev.clientX, ev.clientY);
-      setLive({ ghost: { label: TOOL_LABEL[tool], x: ev.clientX, y: ev.clientY }, drop: tool === 'line' ? null : keepColumn(dropAt(ev.clientX, ev.clientY, new Set(), new Set([tool]))) });
+      setLive({ ghost: { label: piece.label, x: ev.clientX, y: ev.clientY }, drop: tool === 'line' ? null : keepColumn(dropAt(ev.clientX, ev.clientY, new Set(), new Set([tool]))) });
     };
     const up = (ev: PointerEvent) => {
       removeEventListener('pointermove', move);
       removeEventListener('pointerup', up);
       const drop = keepColumn(live().drop);
       setLive({ ghost: null, drop: null });
-      if (!dragging) return activateTool(tool);
+      if (!dragging) {
+        // A plain tool closes any open menu; Frame and UI toggle their own.
+        if (piece.screen || piece.ui) return add(piece);
+        if (tool !== 'frame' && tool !== 'ui') set({ menu: null });
+        return activateTool(tool);
+      }
       if (document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-chrome]')) return;
-      const p = toWorld(ev.clientX, ev.clientY), at = tool === 'line' ? p : { x: p.x - (SIZE[tool]?.[0] ?? 240) / 2, y: p.y - 20 };
+      const p = toWorld(ev.clientX, ev.clientY);
+      if (tool === 'frame') return createFrame(piece.screen ?? FRAME_PRESETS[0], p);
+      if (tool === 'ui') return createUi(piece.ui ?? 'panel', p, drop);
+      const at = tool === 'line' ? p : { x: p.x - (SIZE[tool]?.[0] ?? 240) / 2, y: p.y - 20 };
       if (tool === 'image') pickImages(() => p); else createAt(tool, at, drop);
     };
     addEventListener('pointermove', move);
     addEventListener('pointerup', up);
   };
+  const choice = (p: Piece, I: LucideIcon, note?: string) => (
+    <button key={p.label} role="menuitem" className="flex w-full touch-none items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] hover:bg-hover" onPointerDown={(e) => down(e, p)}
+      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); add(p); } }}><I size={16} className="shrink-0 text-muted" /><span className="flex-1">{p.label}</span>{note && <span className="tabular-nums text-muted">{note}</span>}</button>
+  );
   return (
-    <div className="panel absolute left-3 top-1/2 z-30 flex w-[60px] -translate-y-1/2 flex-col items-center py-1.5" role="toolbar" aria-label="Add to board" data-chrome>
+    <div ref={bar} className="panel absolute left-3 top-1/2 z-[36] flex w-[60px] -translate-y-1/2 flex-col items-center py-1.5" role="toolbar" aria-label="Add to board" data-chrome>
+      {menu && (
+        <div role="menu" aria-label={menu === 'frame' ? 'Add a screen' : 'Add a UI element'} data-testid="tool-menu" className="panel absolute bottom-12 left-[66px] w-64 p-1.5">
+          {menu === 'frame' ? FRAME_PRESETS.map((s) => choice({ tool: 'frame', label: s.label, screen: s }, SCREEN_ICON[s.id], `${s.w} × ${s.h}`))
+            : UI_PIECES.map(([ui, label, I]) => choice({ tool: 'ui', label, ui }, I, ui === 'text' ? undefined : `${UI_DEFAULTS[ui].w} × ${UI_DEFAULTS[ui].h}`))}
+          <p className="px-2.5 pb-1 pt-1.5 text-[12px] leading-4 text-muted">Click to add, or drag onto the board.</p>
+        </div>
+      )}
       {TOOLS.map(([t, I, k]) => (
-        <button key={t} className={`tool ${t === 'line' && connecting ? 'is-active' : ''}`} title={t === 'line' ? 'Line (L). Links the selected cards, or click one card and then another' : `${TOOL_LABEL[t]} (${k}). Click, or drag onto the board`} onPointerDown={(e) => down(e, t)}
-          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activateTool(t); } }}><I size={19} strokeWidth={1.75} /><span>{t === 'value' ? 'Value' : t === 'checklist' ? 'To-do' : TOOL_LABEL[t]}</span></button>
+        <button key={t} className={`tool ${(t === 'line' && connecting) || t === menu ? 'is-active' : ''}`} aria-haspopup={t === 'frame' || t === 'ui' ? 'menu' : undefined} aria-expanded={t === 'frame' || t === 'ui' ? menu === t : undefined} title={t === 'line' ? 'Line (L). Links the selected cards, or click one card and then another' : `${TOOL_LABEL[t]} (${k}). Click, or drag onto the board`} onPointerDown={(e) => down(e, { tool: t, label: TOOL_LABEL[t] })}
+          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activateTool(t); } }}><I size={19} strokeWidth={1.75} /><span>{t === 'value' ? 'Value' : t === 'checklist' ? 'To-do' : t === 'frame' ? 'Frame' : t === 'ui' ? 'UI' : TOOL_LABEL[t]}</span></button>
       ))}
       <span className="my-1 h-px w-8 bg-line" />
       <button className={`tool ${trashing ? '!bg-bad !text-white' : ''}`} data-drop="trash" title="Drag cards here, or click to delete the selection (Del)" onClick={deleteSelection}><Trash2 size={19} strokeWidth={1.75} /><span>Trash</span></button>
@@ -239,6 +277,7 @@ export function HistoryDrawer() {
 const KEYS: [string, string][] = [
   ['Double-click', 'New note, open board, or edit card'], ['Space + drag', 'Pan (also middle mouse, or two fingers)'], ['Scroll wheel', 'Zoom at the cursor'], ['Z', 'Fit content'], ['Ctrl 0', 'Zoom to 100%'],
   ['N V I B C T', 'Note, Value, Image, Board, Column, To-do'], ['L', 'Link the selected cards into the last one, or pick two cards to link'], ['Ctrl or Shift click', 'Add to or remove from selection'], ['Alt while dragging', 'Skip snapping'], ['G', 'Snap to grid'], ['Alt S', 'Split view: two boards side by side'],
+  ['F', 'Add a screen frame'], ['U', 'Add a UI element'], ['] and [', 'Bring to front, send to back (one step with Ctrl)'], ['Ctrl G', 'Group. Ungroup with Ctrl Shift G'], ['Ctrl Shift L', 'Lock or unlock'],
   ['Arrows', 'Nudge 1 px, with Shift 10 px'], ['Enter', 'Edit the selected card'], ['Ctrl D', 'Duplicate'], ['Ctrl C, Ctrl V', 'Copy and paste cards, images or text'], ['Ctrl Z, Ctrl Shift Z', 'Undo and redo'], ['Delete', 'Delete selection'],
 ];
 function Dialog({ title, children, onClose, wide }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean }) {

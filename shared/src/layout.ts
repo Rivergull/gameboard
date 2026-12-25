@@ -1,4 +1,4 @@
-import type { Board, Card, Rect, Workspace } from './types.ts';
+import type { Board, Card, FrameCard, Rect, Workspace } from './types.ts';
 
 export const COLUMN_PAD = 10;
 export const COLUMN_GAP = 10;
@@ -23,6 +23,8 @@ export function estimateHeight(board: Board, card: Card, width = card.w): number
       break;
     }
     case 'image': return Math.round((card.h || width) * (width / card.w)) + (card.caption ? 22 + lines(card.caption, width - 24, 6.6) * 18 : 0);
+    case 'frame':
+    case 'ui': return card.h;
     case 'board': h = Math.min(120, Math.max(44, width * 0.46)) + 58; break;
     case 'value': h = 100; break;
     case 'checklist': h = 74 + card.items.reduce((n, i) => n + lines(i.text, width - 64, 7) * 20 + 8, 0); break;
@@ -57,8 +59,47 @@ export function unionRect(rects: Rect[]): Rect | null {
   return { x, y, w: Math.max(...rects.map((r) => r.x + r.w)) - x, h: Math.max(...rects.map((r) => r.y + r.h)) - y };
 }
 
-export const placedCards = (b: Board) => Object.values(b.cards).filter((c) => !c.unsorted && !c.columnId);
-export const boardBounds = (b: Board) => unionRect(placedCards(b).map((c) => cardRect(b, c)));
+/** The frames a card sits in, innermost first. */
+export function framesOf(b: Board, c: Card): FrameCard[] {
+  const out: FrameCard[] = [];
+  for (let f = c.frameId ? b.cards[c.frameId] : undefined; f?.type === 'frame' && !out.includes(f); f = f.frameId ? b.cards[f.frameId] : undefined) out.push(f);
+  return out;
+}
+/** On the canvas in its own right: not in the tray (itself or its frame) and not arranged by a column. */
+export const isPlaced = (b: Board, c: Card) => !c.unsorted && !c.columnId && !framesOf(b, c).some((f) => f.unsorted);
+export const placedCards = (b: Board) => Object.values(b.cards).filter((c) => isPlaced(b, c));
+/** Frames clip what they hold, so only cards outside frames count. */
+export const boardBounds = (b: Board) => unionRect(placedCards(b).filter((c) => !c.frameId).map((c) => cardRect(b, c)));
+
+export const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+
+/** Columns and frames on the open board form a base layer: links run over them and under everything else. */
+const isBase = (c: Card) => !c.frameId && (c.type === 'column' || c.type === 'frame');
+const layerOf = (c: Card) => c.frameId ?? (isBase(c) ? '-base' : '-free');
+/** Placed cards by sibling layer, each back to front. */
+export function layers(b: Board): Map<string, Card[]> {
+  const out = new Map<string, Card[]>();
+  for (const c of placedCards(b)) { const l = out.get(layerOf(c)); if (l) l.push(c); else out.set(layerOf(c), [c]); }
+  for (const l of out.values()) l.sort((a, c) => (a.z ?? 0) - (c.z ?? 0));
+  return out;
+}
+export const siblingsOf = (b: Board, c: Card): Card[] => layers(b).get(layerOf(c)) ?? [];
+/** Back to front. Everything in a frame comes directly after it, so a popup covers the screen below as one piece. */
+export function paintOrder(b: Board): { base: Card[]; rest: Card[] } {
+  const by = layers(b), base = by.get('-base') ?? [], rest: Card[] = [];
+  const inside = (f: Card) => { for (const c of by.get(f.id) ?? []) { rest.push(c); if (c.type === 'frame') inside(c); } };
+  base.forEach(inside);
+  for (const c of by.get('-free') ?? []) rest.push(c);
+  return { base, rest };
+}
+
+/** The frame a dropped rectangle belongs in: the innermost one under its centre that is big enough to hold it. */
+export function frameAt(b: Board, r: Rect, except: Set<string>, nesting = false): FrameCard | undefined {
+  const { base, rest } = paintOrder(b), x = r.x + r.w / 2, y = r.y + r.h / 2, area = r.w * r.h;
+  const hit = [...base, ...rest].filter((f): f is FrameCard => f.type === 'frame' && !except.has(f.id) && x >= f.x && x < f.x + f.w && y >= f.y && y < f.y + f.h);
+  // A background larger than the screen still belongs to the screen, but a frame only goes inside a larger frame.
+  return hit.findLast((f) => f.w * f.h > area) ?? (nesting ? undefined : hit.find((f) => !f.frameId));
+}
 
 export type Align = 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom';
 export type Placed = Rect & { id: string };

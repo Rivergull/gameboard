@@ -28,7 +28,13 @@ boards/<id>.json   { id, title, slug, parentBoardId, color, icon, cards: {id: Ca
 assets/<id>.<ext>  image files
 ```
 
-Card types: `note`, `image`, `board`, `column`, `checklist`, `value`. All share `x y w h z color`, and optionally `columnId` + `order` (inside a column) or `unsorted` (in the tray). `h` is a minimum height, except for images where it is the exact picture height. Connector ends are `{ cardId, side? }` or a free `{ x, y }`.
+Card types: `note`, `image`, `board`, `column`, `checklist`, `value`, `frame`, `ui`. All share `x y w h z color`, and optionally `columnId` + `order` (inside a column) or `unsorted` (in the tray), `frameId`, `groupId` and `locked`. `h` is a minimum height, except for images, frames and ui elements, where it is exact. Connector ends are `{ cardId, side? }` or a free `{ x, y }`.
+
+**Frames.** `x y` are always board coordinates, also inside a frame, so geometry, snapping and links need no special cases. `placeCard` shifts a frame's contents with it, and `settle` decides which frame a card belongs to after a move. The DOM stays flat: `clipOf` turns the frame's edges into a `clip-path`. `paintOrder` lists the root columns and frames (drawn under links) and then everything else, with each frame's contents directly after it; `z` only orders cards that share a frame.
+
+**UI elements** store formulas in `value`, `max` and `disabledWhen`, and `{{names}}` in `text`. `uiState` evaluates them against the computed workspace. Renames rewrite them like any other reference.
+
+`FORMAT` in `types.ts` goes up when a new kind of card or field would be lost by an older build. The web app and the stdio server refuse a bridge with a lower one.
 
 Ids double as file names and are limited to `[A-Za-z0-9_-]`. `normalizeWorkspace` repairs anything loaded from outside: dangling links, duplicate keys, orphaned boards, parent loops.
 
@@ -60,9 +66,9 @@ Direct edits to the JSON files are noticed within a second. A file that does not
 
 ## MCP tools
 
-`list_boards` `get_board` `create_board` `rename_board` `move_board` `delete_board` `add_cards` `update_cards` `move_cards` `delete_cards` `add_image` `add_connectors` `update_connector` `delete_connectors` `align_and_layout` `evaluate_formulas` `screenshot_board` `list_history` `revert_snapshot`
+`list_boards` `get_board` `create_board` `rename_board` `move_board` `delete_board` `add_cards` `update_cards` `move_cards` `delete_cards` `add_image` `add_connectors` `update_connector` `delete_connectors` `arrange_cards` `align_and_layout` `evaluate_formulas` `screenshot_board` `list_history` `revert_snapshot`
 
-Each call is one history entry. `screenshot_board` opens `/?capture=1&board=<id>`, waits for layout and images, and returns the PNG path with every card's pixel position. In `revert_snapshot`, `change` undoes one entry and `restore` returns to just before it.
+Each call is one history entry. Locked cards are refused by the update, move, delete and layout tools. `screenshot_board` opens `/?capture=1&board=<id>` (plus `&frame=<id>` for one screen), waits for layout and images, and returns the PNG path with every card's pixel position. In `revert_snapshot`, `change` undoes one entry and `restore` returns to just before it.
 
 ## Security
 

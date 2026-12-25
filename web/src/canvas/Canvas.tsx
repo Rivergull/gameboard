@@ -1,5 +1,5 @@
-import { useContext, useEffect, useRef } from 'react';
-import { placedCards } from '@gameboard/shared';
+import { useContext, useEffect, useMemo, useRef } from 'react';
+import { paintOrder } from '@gameboard/shared';
 import { addImages } from '../assets.ts';
 import { get, inPane, PaneContext, set, setLive, useLive, useStore } from '../store.ts';
 import { CardView } from './CardView.tsx';
@@ -94,6 +94,12 @@ export function Canvas() {
     return () => { removeEventListener('pointermove', moveDraft); inPane(pane, () => setLive({ draft: null })); };
   }, [connecting, pane]);
 
+  // Negative layers hold screens and columns, so links run over them but under everything else. Elements
+  // stay in one DOM order and only their z-index changes, so restacking never disturbs focus.
+  const layer = useMemo(() => {
+    const o = b ? paintOrder(b) : { base: [], rest: [] };
+    return new Map([...o.base.map((c, i) => [c.id, i - o.base.length] as const), ...o.rest.map((c, i) => [c.id, i + 1] as const)]);
+  }, [b]);
   if (!b) return null;
   const z = v?.z ?? 1, dot = GRID * z * (z < 0.5 ? 4 : 1);
   return (
@@ -118,11 +124,9 @@ export function Canvas() {
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => { e.preventDefault(); if (e.dataTransfer.files.length) void addImages(e.dataTransfer.files, toWorld(e.clientX, e.clientY)); }}>
       <div id={first ? 'world' : 'world-2'} className="world absolute left-0 top-0 h-0 w-0 origin-top-left" style={{ transform: `translate(${v?.x ?? 0}px, ${v?.y ?? 0}px) scale(${z})`, ['--iz' as string]: 1 / z, visibility: v ? undefined : 'hidden' }}>
-        {/* Columns sit at z 0 and links at z 0 after them, so links cross columns but tuck under cards. */}
-        {placedCards(b).filter((c) => c.type === 'column').map((c) => <CardView key={c.id} card={c} />)}
         <Connectors />
-        {placedCards(b).filter((c) => c.type !== 'column').map((c) => <CardView key={c.id} card={c} />)}
-        <svg className="pointer-events-none absolute left-0 top-0 z-[10000] overflow-visible" width="1" height="1" data-noexport>
+        {Object.values(b.cards).map((c) => { const at = layer.get(c.id); return at === undefined ? null : <CardView key={c.id} card={c} layer={at} />; })}
+        <svg className="pointer-events-none absolute left-0 top-0 z-[30000] overflow-visible" width="1" height="1" data-noexport>
           {guides.map((g, i) => {
             const p = g.axis === 'x' ? { x1: g.at, x2: g.at, y1: g.from, y2: g.to } : { y1: g.at, y2: g.at, x1: g.from, x2: g.to };
             const t = 5 / z, cap = (at: number) => (g.axis === 'x' ? { x1: g.at - t, x2: g.at + t, y1: at, y2: at } : { y1: g.at - t, y2: g.at + t, x1: at, x2: at });

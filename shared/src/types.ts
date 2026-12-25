@@ -1,5 +1,11 @@
 import { z } from 'zod';
 
+/**
+ * Raised whenever cards gain types or fields that an older bridge would reject or drop. The browser
+ * refuses a bridge with a lower number, so nothing is lost to it.
+ */
+export const FORMAT = 2;
+
 /** Ids double as file names in ./workspace, so the character set is deliberately strict. */
 export const IdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, 'ids may only contain letters, digits, "_" and "-"');
 const num = z.number().finite();
@@ -7,6 +13,10 @@ const num = z.number().finite();
 export const COLORS = ['white', 'slate', 'red', 'orange', 'yellow', 'lime', 'green', 'teal', 'blue', 'violet', 'pink'] as const;
 export const ColorSchema = z.enum(COLORS);
 export type Color = z.infer<typeof ColorSchema>;
+
+/** Interface elements can also be black, for overlays on screenshots. */
+export const UiColorSchema = z.enum([...COLORS, 'black']);
+export type UiColor = z.infer<typeof UiColorSchema>;
 
 export const BOARD_ICONS = [
   'layout', 'swords', 'shield', 'heart', 'zap', 'flask', 'bug', 'dna', 'map', 'coins', 'gem', 'trophy',
@@ -19,13 +29,19 @@ const base = {
   id: IdSchema,
   x: num.default(0),
   y: num.default(0),
-  w: num.min(20).max(8000),
-  /** Image cards: exact picture height (caption not included). Every other card: minimum height, 0 = fit content. */
+  w: num.min(1).max(8000),
+  /** Images: exact picture height (caption not included). Frames and interface elements: exact height. Every other card: minimum height, 0 = fit content. */
   h: num.min(0).max(8000).default(0),
+  /** Order among siblings: cards in the same frame, or on the open board. Higher is in front. */
   z: num.optional(),
   columnId: IdSchema.optional(),
   order: num.optional(),
   unsorted: z.boolean().optional(),
+  /** The screen frame this card belongs to. Its x and y are still board coordinates. */
+  frameId: IdSchema.optional(),
+  /** Cards sharing a groupId are selected and moved together. */
+  groupId: IdSchema.optional(),
+  locked: z.boolean().optional(),
   color: ColorSchema.optional(),
 };
 
@@ -54,8 +70,19 @@ export const ValueCardSchema = z.object({
   ...base, type: z.literal('value'), label: z.string().default('Value'), key: z.string().max(80), expr: z.string().max(4000).default(''),
   format: ValueFormatSchema.optional(),
 });
+export const FrameCardSchema = z.object({ ...base, type: z.literal('frame'), title: z.string().default('Screen'), safeArea: z.boolean().optional() });
+export const UI_KINDS = ['panel', 'button', 'bar', 'badge', 'text', 'divider'] as const;
+export const UiKindSchema = z.enum(UI_KINDS);
+export type UiKind = z.infer<typeof UiKindSchema>;
+export const AlignSchema = z.enum(['left', 'center', 'right']);
+/** One piece of a mocked-up interface. `value`, `max` and `disabledWhen` take numbers or formulas; `text` takes {{key}}. */
+export const UiCardSchema = z.object({
+  ...base, type: z.literal('ui'), kind: UiKindSchema, color: UiColorSchema.optional(), text: z.string().max(2000).default(''),
+  fontSize: num.min(4).max(400).optional(), radius: num.min(0).max(999).optional(), align: AlignSchema.optional(),
+  value: z.string().max(4000).optional(), max: z.string().max(4000).optional(), disabledWhen: z.string().max(4000).optional(),
+});
 export const CardSchema = z.discriminatedUnion('type', [
-  NoteCardSchema, ImageCardSchema, BoardCardSchema, ColumnCardSchema, ChecklistCardSchema, ValueCardSchema,
+  NoteCardSchema, ImageCardSchema, BoardCardSchema, ColumnCardSchema, ChecklistCardSchema, ValueCardSchema, FrameCardSchema, UiCardSchema,
 ]);
 
 export type NoteCard = z.infer<typeof NoteCardSchema>;
@@ -64,6 +91,8 @@ export type BoardCard = z.infer<typeof BoardCardSchema>;
 export type ColumnCard = z.infer<typeof ColumnCardSchema>;
 export type ChecklistCard = z.infer<typeof ChecklistCardSchema>;
 export type ValueCard = z.infer<typeof ValueCardSchema>;
+export type FrameCard = z.infer<typeof FrameCardSchema>;
+export type UiCard = z.infer<typeof UiCardSchema>;
 export type Card = z.infer<typeof CardSchema>;
 export type CardType = Card['type'];
 

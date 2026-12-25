@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { Browser } from 'playwright';
 import { log } from './config.ts';
 
-export interface ShotOptions { boardId: string; theme?: 'light' | 'dark'; maxSize?: number; scale?: number; inlineBase64?: boolean }
+export interface ShotOptions { boardId: string; frameId?: string; theme?: 'light' | 'dark'; maxSize?: number; scale?: number; inlineBase64?: boolean }
 export interface Shot {
   filePath: string; width: number; height: number; pixelScale: number;
   boardBounds: { x: number; y: number; w: number; h: number };
@@ -11,7 +11,7 @@ export interface Shot {
   cardBounds: Record<string, { x: number; y: number; w: number; h: number }>;
   base64?: string;
 }
-interface CaptureInfo { width: number; height: number; scale: number; bounds: Shot['boardBounds']; cards: Shot['cardBounds']; error?: string }
+interface CaptureInfo { width: number; height: number; scale: number; pad: number; bounds: Shot['boardBounds']; cards: Shot['cardBounds']; error?: string }
 
 let browser: Promise<Browser> | null = null;
 let idle: NodeJS.Timeout | undefined;
@@ -38,16 +38,16 @@ export async function screenshot(origin: string, outDir: string, o: ShotOptions)
   const dpr = o.scale ?? 2;
   const page = await b.newPage({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: dpr });
   try {
-    const q = new URLSearchParams({ capture: '1', board: o.boardId, theme: o.theme ?? 'light', max: String(o.maxSize ?? 1600) });
+    const q = new URLSearchParams({ capture: '1', board: o.boardId, theme: o.theme ?? 'light', max: String(o.maxSize ?? 1600), ...(o.frameId ? { frame: o.frameId } : {}) });
     await page.goto(`${origin}/?${q}`, { waitUntil: 'load', timeout: 20_000 });
     const handle = await page.waitForFunction('window.__capture', undefined, { timeout: 20_000 });
     const info = await handle.jsonValue() as CaptureInfo;
     if (info.error) throw new Error(info.error);
     await page.setViewportSize({ width: info.width, height: info.height });
     const png = await page.screenshot({ type: 'png' });
-    const filePath = join(outDir, `${o.boardId}.png`);
+    const filePath = join(outDir, `${o.frameId ?? o.boardId}.png`);
     writeFileSync(filePath, png);
-    const k = info.scale * dpr, pad = 48;
+    const k = info.scale * dpr, { pad } = info;
     const cardBounds = Object.fromEntries(Object.entries(info.cards).map(([id, r]) => [id, {
       x: Math.round((r.x - info.bounds.x + pad) * k), y: Math.round((r.y - info.bounds.y + pad) * k), w: Math.round(r.w * k), h: Math.round(r.h * k),
     }]));

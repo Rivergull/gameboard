@@ -1,11 +1,11 @@
 import { useEffect } from 'react';
-import { computeWorkspace, WorkspaceSchema, type Rect } from '@gameboard/shared';
+import { computeWorkspace, framesOf, WorkspaceSchema, type Rect } from '@gameboard/shared';
 import { remote, assetFile } from './assets.ts';
 import { Canvas } from './canvas/Canvas.tsx';
 import { contentBounds, rectOf } from './canvas/geometry.ts';
 import { board, set, useStore } from './store.ts';
 
-export interface CaptureInfo { width: number; height: number; scale: number; bounds: Rect; cards: Record<string, Rect>; error?: string }
+export interface CaptureInfo { width: number; height: number; scale: number; pad: number; bounds: Rect; cards: Record<string, Rect>; error?: string }
 declare global { interface Window { __capture?: CaptureInfo } }
 
 const frame = () => new Promise((r) => requestAnimationFrame(r));
@@ -30,17 +30,19 @@ async function prepare(): Promise<CaptureInfo> {
   await Promise.all([...document.querySelectorAll<HTMLImageElement>('#world img')].map((im) => im.decode().catch(() => undefined)));
   await document.fonts.ready;
   await frame(); await frame();
-  const pad = 48, max = Number(q.get('max')) || 1600;
-  const b = contentBounds() ?? { x: 0, y: 0, w: 640, h: 360 };
+  const f = q.get('frame'), screen = f ? board().cards[f] : undefined;
+  if (f && screen?.type !== 'frame') throw new Error(`No frame ${f} on this board`);
+  const pad = screen ? 0 : 48, max = Number(q.get('max')) || 1600;
+  const b = (screen && rectOf(screen.id)) ?? contentBounds() ?? { x: 0, y: 0, w: 640, h: 360 };
   const z = Math.min(1, max / (b.w + pad * 2), max / (b.h + pad * 2));
   set({ views: { [id]: { x: pad * z - b.x * z, y: pad * z - b.y * z, z } } });
   await frame(); await frame();
-  const cards = Object.fromEntries(Object.values(board().cards).flatMap((c) => { const x = rectOf(c.id); return x ? [[c.id, x]] : []; }));
-  return { width: Math.ceil((b.w + pad * 2) * z), height: Math.ceil((b.h + pad * 2) * z), scale: z, bounds: b, cards };
+  const cards = Object.fromEntries(Object.values(board().cards).filter((c) => !screen || framesOf(board(), c).some((x) => x.id === f)).flatMap((c) => { const x = rectOf(c.id); return x ? [[c.id, x]] : []; }));
+  return { width: Math.ceil((b.w + pad * 2) * z), height: Math.ceil((b.h + pad * 2) * z), scale: z, pad, bounds: b, cards };
 }
 
 export function Capture() {
   const ready = useStore((s) => s.ready);
-  useEffect(() => { prepare().then((i) => { window.__capture = i; }, (e: Error) => { window.__capture = { width: 1, height: 1, scale: 1, bounds: { x: 0, y: 0, w: 1, h: 1 }, cards: {}, error: e.message }; }); }, []);
+  useEffect(() => { prepare().then((i) => { window.__capture = i; }, (e: Error) => { window.__capture = { width: 1, height: 1, scale: 1, pad: 0, bounds: { x: 0, y: 0, w: 1, h: 1 }, cards: {}, error: e.message }; }); }, []);
   return <div className="capture fixed inset-0 overflow-hidden bg-canvas text-ink">{ready && <Canvas />}</div>;
 }

@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { createMcpExpressApp } from '@modelcontextprotocol/express';
 import { toNodeHandler } from '@modelcontextprotocol/node';
 import { createMcpHandler } from '@modelcontextprotocol/server';
-import { IdSchema, MIME, type Asset } from '@gameboard/shared';
+import { FORMAT, IdSchema, MIME, type Asset } from '@gameboard/shared';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { z } from 'zod';
@@ -17,7 +17,7 @@ import type { WorkspaceStore } from './store.ts';
 
 const ASSET_NAME = /^([A-Za-z0-9_-]{1,64})\.(png|webp|jpg|gif|svg)$/;
 const parseAsset = (name: string) => { const m = ASSET_NAME.exec(name); return m && { id: m[1]!, ext: m[2] as Asset['ext'] }; };
-const ShotBody = z.object({ boardId: IdSchema, theme: z.enum(['light', 'dark']).optional(), maxSize: z.number().min(300).max(4000).optional(), scale: z.number().min(0.5).max(3).optional(), inlineBase64: z.boolean().optional() });
+const ShotBody = z.object({ boardId: IdSchema, frameId: IdSchema.optional(), theme: z.enum(['light', 'dark']).optional(), maxSize: z.number().min(300).max(4000).optional(), scale: z.number().min(0.5).max(3).optional(), inlineBase64: z.boolean().optional() });
 
 export async function startServer(store: WorkspaceStore, port: number): Promise<{ server: Server; origin: string }> {
   // Host and Origin validation (DNS rebinding, cross-site requests) come with the MCP express app.
@@ -39,8 +39,8 @@ export async function startServer(store: WorkspaceStore, port: number): Promise<
     next();
   });
 
-  app.get('/api/health', (_q, res) => { res.json({ app: 'gameboard', dir: store.dir }); });
-  app.get('/api/workspace', (_q, res) => { res.json({ workspace: store.ws, hash: store.hash, rev: store.rev, history: store.history }); });
+  app.get('/api/health', (_q, res) => { res.json({ app: 'gameboard', dir: store.dir, format: FORMAT }); });
+  app.get('/api/workspace', (_q, res) => { res.json({ workspace: store.ws, hash: store.hash, rev: store.rev, history: store.history, format: FORMAT }); });
   app.post('/api/ops', (req, res) => {
     const b = z.object({ ops: z.array(z.unknown()), label: z.string().optional(), source: z.enum(['ai', 'browser']).default('browser') }).parse(req.body);
     const c = store.commit(b.ops, { source: b.source, ...(b.label ? { label: b.label } : {}) });

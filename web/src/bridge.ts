@@ -1,5 +1,5 @@
 import {
-  applyOps, assetFile, diffWorkspace, hashWorkspace, OpSchema, uid, WorkspaceSchema, type Asset, type Op, type Workspace,
+  applyOps, assetFile, diffWorkspace, FORMAT, hashWorkspace, OpSchema, uid, WorkspaceSchema, type Asset, type Op, type Workspace,
 } from '@gameboard/shared';
 import { z } from 'zod';
 import { assetBlob, forgetUrl, remote } from './assets.ts';
@@ -39,7 +39,14 @@ export function connectBridge(): void {
   s.onopen = async () => {
     try {
       const r = await fetch(url('/api/workspace'));
-      const body = await r.json() as { workspace: unknown; hash: string; rev: number; history: HistoryEntry[] };
+      const body = await r.json() as { workspace: unknown; hash: string; rev: number; history: HistoryEntry[]; format?: number };
+      if ((body.format ?? 1) < FORMAT) {
+        // It would reject or strip newer cards, and syncing back would then remove them here.
+        wanted = false;
+        toast('Your local bridge is older than this app, so it was not connected. In the project folder run "git pull", then "npm run bridge", and connect again.');
+        s.close();
+        return;
+      }
       remoteWs = WorkspaceSchema.parse(body.workspace);
       for (const m of early!) if (m.rev > body.rev) remoteWs = applyOps(remoteWs, m.ops);
       early = null;

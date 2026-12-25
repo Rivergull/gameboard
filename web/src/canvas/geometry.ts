@@ -1,4 +1,4 @@
-import { cardRect, estimateHeight, placedCards, unionRect, type Connector, type Endpoint, type Rect } from '@gameboard/shared';
+import { cardRect, estimateHeight, framesOf, isPlaced, placedCards, unionRect, type Connector, type Endpoint, type Rect } from '@gameboard/shared';
 import { board, currentPane, get, inPane, live, set, setLive, type PaneId, type View } from '../store.ts';
 import { route, type End, type Route } from './route.ts';
 
@@ -27,7 +27,7 @@ export function toWorld(cx: number, cy: number): { x: number; y: number } {
 /** Where a card is right now, including any drag or resize in progress. Null while it sits in the tray. */
 export function rectOf(id: string): Rect | null {
   const b = board(), c = b?.cards[id];
-  if (!c || c.unsorted) return null;
+  if (!c || c.unsorted || (!c.columnId && !isPlaced(b, c))) return null;
   const { drag, rects, measured } = live();
   const m = measured[id];
   let r: Rect;
@@ -46,10 +46,26 @@ export function rectOf(id: string): Rect | null {
   return { ...r, x: r.x + drag.dx, y: r.y + drag.dy };
 }
 
+/** CSS clip for a card that sticks out of its frame, measured on the card itself. Empty when nothing is cut off. */
+export function clipOf(id: string): string {
+  const b = board(), c = b?.cards[id];
+  if (!c?.frameId || live().drag?.ids.has(id) && !live().drag!.ids.has(c.frameId)) return '';
+  const r = rectOf(id);
+  if (!r) return '';
+  let top = 0, right = 0, bottom = 0, left = 0;
+  for (const f of framesOf(b, c)) {
+    const o = rectOf(f.id);
+    if (!o) continue;
+    top = Math.max(top, o.y - r.y); left = Math.max(left, o.x - r.x);
+    right = Math.max(right, r.x + r.w - o.x - o.w); bottom = Math.max(bottom, r.y + r.h - o.y - o.h);
+  }
+  return top || right || bottom || left ? `inset(${[top, right, bottom, left].map((v) => `${Math.round(v * 100) / 100}px`).join(' ')})` : '';
+}
+
 export const contentBounds = (): Rect | null => {
   const b = board();
   const floating = Object.values(b.connectors).flatMap((k) => [k.from, k.to].flatMap((e) => ('x' in e ? [{ x: e.x, y: e.y, w: 0, h: 0 }] : [])));
-  return unionRect([...placedCards(b).map((c) => rectOf(c.id)).filter((r): r is Rect => !!r), ...floating]);
+  return unionRect([...placedCards(b).filter((c) => !c.frameId).map((c) => rectOf(c.id)).filter((r): r is Rect => !!r), ...floating]);
 };
 
 export function endOf(e: Endpoint): End | null {
@@ -71,8 +87,9 @@ export function zoomAt(z: number, cx?: number, cy?: number): void {
   setView({ x: px - ((px - v.x) / v.z) * next, y: py - ((py - v.y) / v.z) * next, z: next });
 }
 
-export function fitContent(maxZoom = 1): void {
-  const el = viewportEl(), r = contentBounds();
+export const fitContent = (maxZoom = 1): void => fitRect(contentBounds(), maxZoom);
+export function fitRect(r: Rect | null, maxZoom = 1): void {
+  const el = viewportEl();
   if (!el) return;
   const W = el.clientWidth, H = el.clientHeight;
   if (!r) return setView({ x: W / 2, y: H / 2, z: 1 });

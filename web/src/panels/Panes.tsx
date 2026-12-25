@@ -2,11 +2,12 @@ import { ArrowLeftRight, Check, ChevronDown, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { Board } from '@gameboard/shared';
 import { Canvas } from '../canvas/Canvas.tsx';
-import { formulaHooks } from '../canvas/interact.ts';
+import { fieldHook, formulaHooks } from '../canvas/interact.ts';
 import { activate, closePane, MIN_RATIO, setRatio, swapPanes } from '../panes.ts';
 import { get, inPane, openBoard, PaneContext, useStore, type PaneId } from '../store.ts';
 import { Tray, ZoomPill } from './chrome.tsx';
 import { SelectionBar } from './SelectionBar.tsx';
+import { UiEditor } from './UiEditor.tsx';
 import { ValueEditor } from './ValueEditor.tsx';
 
 const HEADER = 38;
@@ -38,6 +39,9 @@ function Pane({ id, split, active, style }: { id: PaneId; split: boolean; active
           if (card && e.button === 0 && ve && ve.id !== card && ve.draft.trimStart().startsWith('=') && get().ws.boards[here]?.cards[card]?.type === 'value') {
             e.preventDefault(); e.stopPropagation();
             formulaHooks.insert?.(card, here);
+          } else if (card && e.button === 0 && fieldHook.insert && get().ws.boards[here]?.cards[card]?.type === 'value') {
+            e.preventDefault(); e.stopPropagation();
+            fieldHook.insert(card, here);
           } else if (!activate(id)) { e.preventDefault(); e.stopPropagation(); }
         }}
         onFocusCapture={() => { if (!active) activate(id); }}
@@ -45,7 +49,7 @@ function Pane({ id, split, active, style }: { id: PaneId; split: boolean; active
         {split && <PaneHeader id={id} active={active} />}
         <div className="absolute inset-x-0 bottom-0" style={{ top: split ? HEADER : 0 }}>
           <Canvas />
-          {active && <><ZoomPill /><Tray /><SelectionBar /><ValueEditor /></>}
+          {active && <><ZoomPill /><Tray /><SelectionBar /><ValueEditor /><UiEditor /></>}
         </div>
       </section>
     </PaneContext>

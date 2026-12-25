@@ -1,15 +1,16 @@
 import { useEffect } from 'react';
-import { placeCard } from '@gameboard/shared';
+import { placeCard, settle, topLevel } from '@gameboard/shared';
 import { openCard } from './canvas/CardView.tsx';
-import { fitContent, rectOf, zoomAt } from './canvas/geometry.ts';
+import { fitContent, zoomAt } from './canvas/geometry.ts';
 import { activateTool, deleteSelection, HistoryDrawer, Modals, Overlays, Toolbar, TopBar } from './panels/chrome.tsx';
 import { Panes } from './panels/Panes.tsx';
 import { toggleSplit } from './panes.ts';
+import { groupSelection, moveLayer, toggleLock, ungroupSelection } from './arrange.ts';
 import { duplicate } from './clipboard.ts';
 import { board, get, mutate, redo, set, setSettings, undo, useStore } from './store.ts';
 import type { Tool } from './canvas/interact.ts';
 
-const TOOL_KEYS: Record<string, Tool> = { n: 'note', v: 'value', i: 'image', b: 'board', c: 'column', l: 'line', t: 'checklist' };
+const TOOL_KEYS: Record<string, Tool> = { n: 'note', v: 'value', i: 'image', b: 'board', c: 'column', l: 'line', t: 'checklist', f: 'frame', u: 'ui' };
 
 function onKey(e: KeyboardEvent): void {
   if ((e.target as Element).closest?.('input,textarea,dialog')) return;
@@ -24,7 +25,11 @@ function onKey(e: KeyboardEvent): void {
     if (k === 'z') run(e.shiftKey ? redo : undo);
     else if (k === 'y') run(redo);
     else if (k === 'd' && s.sel.length) run(() => duplicate(s.sel));
-    else if (k === 'a') run(() => set({ sel: Object.values(board().cards).filter((c) => !c.unsorted && !c.columnId).map((c) => c.id), selConn: null }));
+    else if (k === 'a') run(() => set({ sel: Object.values(board().cards).filter((c) => !c.unsorted && !c.columnId && !c.frameId && !c.locked).map((c) => c.id), selConn: null }));
+    else if (k === 'g') run(e.shiftKey ? ungroupSelection : groupSelection);
+    else if (k === 'l' && e.shiftKey) run(toggleLock);
+    else if (e.key === ']') run(() => moveLayer('forward'));
+    else if (e.key === '[') run(() => moveLayer('backward'));
     else if (k === '0') run(() => zoomAt(1));
     else if (k === '=' || k === '+') run(() => zoomAt((s.views[s.boardId]?.z ?? 1) * 1.2));
     else if (k === '-') run(() => zoomAt((s.views[s.boardId]?.z ?? 1) / 1.2));
@@ -32,12 +37,15 @@ function onKey(e: KeyboardEvent): void {
   }
   // The physical key, because Option+S types a letter on a Mac.
   if (e.altKey) { if (e.code === 'KeyS' && !e.repeat) run(toggleSplit); return; }
+  if (e.key === 'Escape' && s.menu) return set({ menu: null });
+  if (e.key === ']') return run(() => moveLayer('front'));
+  if (e.key === '[') return run(() => moveLayer('back'));
   if (e.key === 'Escape') return set({ sel: [], selConn: null, connectMode: false, valueEdit: null });
   if (e.key === 'Delete' || e.key === 'Backspace') return run(deleteSelection);
-  if (e.key === 'Enter' && s.sel.length === 1 && !(e.target as Element).closest?.('button')) return run(() => { const c = board().cards[s.sel[0]!]; if (c) { if (c.type === 'column' || c.type === 'checklist') set({ editing: c.id }); else openCard(c); } });
+  if (e.key === 'Enter' && s.sel.length === 1 && !(e.target as Element).closest?.('button')) return run(() => { const c = board().cards[s.sel[0]!]; if (c) { if ((c.type === 'column' || c.type === 'checklist') && !c.locked) set({ editing: c.id }); else openCard(c); } });
   if (e.key.startsWith('Arrow') && s.sel.length) return run(() => {
     const n = e.shiftKey ? 10 : 1, dx = e.key === 'ArrowLeft' ? -n : e.key === 'ArrowRight' ? n : 0, dy = e.key === 'ArrowUp' ? -n : e.key === 'ArrowDown' ? n : 0;
-    mutate('Nudged card', (d) => { const b = d.boards[s.boardId]!; for (const id of s.sel) { const c = b.cards[id], r = rectOf(id); if (c && r && !c.columnId) placeCard(b, id, c.x + dx, c.y + dy); } }, 'nudge');
+    mutate('Nudged card', (d) => { const b = d.boards[s.boardId]!, ids = topLevel(b, s.sel).filter((id) => { const c = b.cards[id]!; return !c.columnId && !c.unsorted && !c.locked; }); for (const id of ids) placeCard(b, id, b.cards[id]!.x + dx, b.cards[id]!.y + dy); settle(b, ids); }, 'nudge');
   });
   if (e.key === '?') return run(() => set({ modal: 'help' }));
   if (k === 'g') return run(() => setSettings({ grid: !s.settings.grid }));

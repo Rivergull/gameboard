@@ -81,7 +81,9 @@ If you edit Antigravity's `~/.gemini/config/mcp_config.json` by hand, the field 
 npx playwright install chromium
 ```
 
-Things to ask: "Look at my Upgrades board and price each tier", "What happens to seconds_to_learn if the rate bonus is 35%? Don't save it", "Add these sprites from ~/art and line them up".
+After updating (`git pull`), run `npm run build` and restart the bridge. The app refuses an older bridge, because it would drop newer kinds of cards.
+
+Things to ask: "Mock up a 16:9 HUD with an HP bar bound to player_hp", "Look at my Upgrades board and price each tier", "What happens to seconds_to_learn if the rate bonus is 35%? Don't save it", "Add these sprites from ~/art and line them up".
 
 ## Value Boxes
 
@@ -106,6 +108,30 @@ Double-click a box, or select it and start typing.
 
 - **Several at once:** Ctrl+click (Cmd on a Mac) or Shift+click the cards, then press **Link** or `L`. Every card links into the one you clicked last, so click the formula box or hub last.
 - **One at a time:** with nothing selected, press **Line** or `L`, click the first card, then the second.
+
+## Mock up game screens
+
+**Frames** (`F`) are screens of an exact size: 16:9 desktop, Full HD, phone, tablet or popup.
+
+- Drop cards, sprites or screenshots on a frame and they belong to it: they move with it and are cut off at its edge. Drag them out to release them.
+- With a frame selected, its toolbar renames it, changes its size and shows a 5% safe-area guide.
+- A popup added while a screen is selected goes on that screen.
+
+**UI elements** (`U`) are panels, buttons, progress bars, badges, text and dividers. Double-click one to edit it, and click a Value Box to use it in the field you are in.
+
+| Element | Try |
+| --- | --- |
+| Progress bar | Current `player_hp`, Maximum `max_hp`, Text `{{player_hp}} HP` |
+| Button | Text `Buy {{upgrade_cost}}`, Greyed out when `gold < upgrade_cost` |
+
+**Arrange** (the layers button on the toolbar above a selection):
+
+| Keys | Do |
+| --- | --- |
+| `]` and `[` | Bring to front, send to back, within the same screen |
+| Ctrl+`]` and Ctrl+`[` | One step forward or backward |
+| Ctrl+G, Ctrl+Shift+G | Group, ungroup. Click selects the group; double-click picks one card in it |
+| Ctrl+Shift+L | Lock or unlock. Locked cards cannot be moved, edited or deleted, by you or an agent |
 
 ## Split view
 
@@ -154,4 +180,4 @@ npm run check
 npm run test:e2e
 ```
 
-`check` runs types, unit and integration tests, and builds. `test:e2e` drives the built app in Chromium. See [ARCHITECTURE.md](ARCHITECTURE.md) for how it fits together.
+`check` runs types, unit and integration tests, and builds. `test:e2e` drives the built app in Chromium, in three parts at once; add `-- main`, `-- split` or `-- mockup` to run one. See [ARCHITECTURE.md](ARCHITECTURE.md) for how it fits together.

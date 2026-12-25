@@ -54,6 +54,10 @@ interface State extends PaneState {
   settings: Settings;
   bridge: BridgeStatus;
   trayOpen: boolean;
+  /** Toolbar menu showing its choices. */
+  menu: 'frame' | 'ui' | null;
+  /** A field that takes Value Box names has the keyboard, so clicking a box inserts it. */
+  picking: boolean;
   historyOpen: boolean;
   modal: Modal;
   toast: { text: string; undo?: boolean; at: number } | null;
@@ -66,7 +70,7 @@ const paneOf = ({ boardId, views, sel, selConn, connectMode, editing, valueEdit 
 
 const store = create<State>(() => ({
   ...freshPane(), pane: 0, other: freshPane(), split: null, ready: false, ws: placeholder, results: new Map(),
-  undo: [], redo: [], history: [], pulses: {}, settings: loadSettings(), bridge: 'offline', trayOpen: false, historyOpen: false, modal: null, toast: null,
+  undo: [], redo: [], history: [], pulses: {}, settings: loadSettings(), bridge: 'offline', trayOpen: false, menu: null, picking: false, historyOpen: false, modal: null, toast: null,
 }));
 /** Which pane a component is in. Outside the panes it is null, which means the active one. */
 export const PaneContext = createContext<PaneId | null>(null);
@@ -121,13 +125,15 @@ interface Live {
   measured: Record<string, { w: number; h: number; dx: number; dy: number }>;
   guides: Guide[];
   drop: DropTarget;
+  /** Frame the dragged card would land in. */
+  into: string | null;
   marquee: Rect | null;
   draft: { from: string; to: { x: number; y: number }; over: string | null } | null;
   hover: string | null;
   tip: { x: number; y: number; title: string; body?: string; error?: boolean } | null;
   ghost: { label: string; x: number; y: number } | null;
 }
-const liveStore = () => create<Live>(() => ({ drag: null, rects: {}, measured: {}, guides: [], drop: null, marquee: null, draft: null, hover: null, tip: null, ghost: null }));
+const liveStore = () => create<Live>(() => ({ drag: null, rects: {}, measured: {}, guides: [], drop: null, into: null, marquee: null, draft: null, hover: null, tip: null, ghost: null }));
 const lives = [liveStore(), liveStore()] as const;
 export const live = (): Live => lives[currentPane()].getState();
 export const setLive = (p: Partial<Live>): void => lives[currentPane()].setState(p);
@@ -315,7 +321,7 @@ const hashOf = (id: string) => `#/board/${id}`;
 /** The address follows the active pane without adding a step to the browser's Back button. */
 export const showHash = (id: string) => { if (!capture && location.hash !== hashOf(id)) history.replaceState(null, '', hashOf(id)); };
 function show(boardId: string): void {
-  setLive({ measured: {}, rects: {}, drag: null, guides: [], hover: null, tip: null, draft: null });
+  setLive({ measured: {}, rects: {}, drag: null, guides: [], into: null, hover: null, tip: null, draft: null });
   set({ boardId, sel: [], selConn: null, editing: null, valueEdit: null, connectMode: false });
 }
 /** Open a board in the active pane. */
